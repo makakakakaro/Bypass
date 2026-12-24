@@ -1,0 +1,3372 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+local Camera = workspace.CurrentCamera
+
+local G = (getgenv and getgenv()) or _G
+
+if G.ZenleScriptCleanup then
+    pcall(G.ZenleScriptCleanup)
+end
+
+pcall(function()
+    RunService:UnbindFromRenderStep("ZenleScriptCamera")
+end)
+
+pcall(function()
+    local old = PlayerGui:FindFirstChild("ZenleScript")
+    if old then
+        old:Destroy()
+    end
+
+    local oldFov = PlayerGui:FindFirstChild("ZenleFOV")
+    if oldFov then
+        oldFov:Destroy()
+    end
+end)
+
+local Connections = {}
+
+local function Connect(signal, callback)
+    local c = signal:Connect(callback)
+    table.insert(Connections, c)
+    return c
+end
+
+local Settings = {
+    AimFOV = 10,
+    ShowAimFOV = false,
+    CameraFOV = 40,
+    MaxDistance = 50,
+    AimPart = "Head",
+    VisibleCheck = false,
+    AimIgnoreTeam = false,
+    AimStrength = 0,
+    VisualsDistance = 50,
+    ShowName = false,
+    ShowDisplayName = false,
+    ShowUsername = false,
+    ShowDistance = false,
+    ShowTeam = false,
+    ShowTeamColor = false,
+    ShowLookDirection = false,
+    ShowHighlight = false,
+    ShowOutline = false,
+    ShowBox = false,
+    Show3DBox = false,
+    Show3DOutline = false,
+    ShowSkeleton = false,
+    Show360Alert = false,
+    AlertCharacter = false,
+    AlertName = true,
+    AlertUsername = false,
+    AlertTeam = false,
+    AlertDistance = false,
+    AlertLookDirection = false,
+    VisualsIgnoreTeam = false
+}
+
+local SettingsFolder = "ZenleScript"
+local SettingsFile = SettingsFolder .. "/settings.json"
+local ConfigsFolder = SettingsFolder .. "/configs"
+
+local function CanUseFileSystem()
+    return type(isfolder) == "function"
+        and type(isfile) == "function"
+        and type(readfile) == "function"
+        and type(writefile) == "function"
+        and type(makefolder) == "function"
+end
+
+local function SaveSettings()
+    if not CanUseFileSystem() then
+        return
+    end
+
+    pcall(function()
+        if not isfolder(SettingsFolder) then
+            makefolder(SettingsFolder)
+        end
+
+        writefile(SettingsFile, HttpService:JSONEncode(Settings))
+    end)
+end
+
+local function LoadSettings()
+    if not CanUseFileSystem() then
+        return
+    end
+
+    pcall(function()
+        if not isfile(SettingsFile) then
+            return
+        end
+
+        local data = HttpService:JSONDecode(readfile(SettingsFile))
+
+        if type(data) ~= "table" then
+            return
+        end
+
+        for key, value in pairs(data) do
+            if Settings[key] ~= nil then
+                Settings[key] = value
+            end
+        end
+
+        Settings.ShowBox = false
+        Settings.Show3DBox = false
+        if data.ShowDisplayName == nil and data.ShowName ~= nil then
+            Settings.ShowDisplayName = data.ShowName
+        end
+
+        if data.IgnoreTeam ~= nil then
+            if data.AimIgnoreTeam == nil then
+                Settings.AimIgnoreTeam = data.IgnoreTeam
+            end
+
+            if data.VisualsIgnoreTeam == nil then
+                Settings.VisualsIgnoreTeam = data.IgnoreTeam
+            end
+        end
+    end)
+end
+
+-- Settings start at defaults; load a saved setup explicitly from CONFIG.
+
+local AimEnabled = false
+local VisualsEnabled = false
+local CurrentTab = "AIM"
+local LockedTarget = nil
+local ActiveSlider = nil
+local SettingsOpen = false
+local DropdownOpen = false
+local AimPartDropdownOpen = false
+local VisualObjects = {}
+local AlertObjects = {}
+local LastTargetUpdate = 0
+local LastVisualUpdate = 0
+local LastAlertUpdate = 0
+local LastStatusUpdate = 0
+local LastFOVSize = nil
+local LastFOVAngle = nil
+local LastFOVViewport = nil
+local LastFOVVisible = nil
+local CurrentFPS = 60
+local FPSFrames = 0
+local FPSTimer = os.clock()
+local VisualToggleRefs = {}
+local VisualSubToggleRefs = {}
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "ZenleScript"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = PlayerGui
+
+local Main = Instance.new("Frame")
+Main.Name = "Main"
+Main.Size = UDim2.new(0, 475, 0, 50)
+Main.Position = UDim2.new(0.5, -237.5, 0, 25)
+Main.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+Main.BorderSizePixel = 0
+Main.Parent = ScreenGui
+
+local MenuPositionLocked = false
+local DraggingMenu = false
+local DragStart = nil
+local MainStartPosition = nil
+
+local MainCorner = Instance.new("UICorner")
+MainCorner.CornerRadius = UDim.new(0, 12)
+MainCorner.Parent = Main
+
+local MainStroke = Instance.new("UIStroke")
+MainStroke.Color = Color3.fromRGB(70, 70, 70)
+MainStroke.Thickness = 1
+MainStroke.Transparency = 0.25
+MainStroke.Parent = Main
+
+local Title = Instance.new("TextLabel")
+Title.Name = "Title"
+Title.BackgroundTransparency = 1
+Title.Position = UDim2.new(0, 15, 0, -5)
+Title.Size = UDim2.new(0, 180, 0, 22)
+Title.Font = Enum.Font.GothamBold
+Title.Text = "Zenle Script"
+Title.TextColor3 = Color3.fromRGB(255, 255, 255)
+Title.TextSize = 15
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.Parent = Main
+
+local Status = Instance.new("TextLabel")
+Status.Name = "Status"
+Status.BackgroundTransparency = 1
+Status.Position = UDim2.new(0, 15, 0, 27)
+Status.Size = UDim2.new(0, 95, 0, 18)
+Status.Font = Enum.Font.Gotham
+Status.Text = "Ping: -- ms FPS: --"
+Status.TextColor3 = Color3.fromRGB(145, 145, 145)
+Status.TextSize = 9
+Status.TextXAlignment = Enum.TextXAlignment.Left
+Status.Parent = Main
+
+local TabSelector = Instance.new("TextButton")
+TabSelector.Name = "TabSelector"
+TabSelector.Size = UDim2.new(0, 205, 0, 34)
+TabSelector.Position = UDim2.new(0, 112, 0, 8)
+TabSelector.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+TabSelector.BorderSizePixel = 0
+TabSelector.Font = Enum.Font.GothamSemibold
+TabSelector.Text = "AIM"
+        TabSelector.TextXAlignment = Enum.TextXAlignment.Left
+        TabSelector.Text = "AIM"
+TabSelector.TextColor3 = Color3.fromRGB(235, 235, 235)
+TabSelector.TextSize = 12
+TabSelector.Parent = Main
+
+local TabCorner = Instance.new("UICorner")
+TabCorner.CornerRadius = UDim.new(0, 9)
+TabCorner.Parent = TabSelector
+
+local TabArrow = Instance.new("TextLabel")
+TabArrow.Name = "Arrow"
+TabArrow.BackgroundTransparency = 1
+TabArrow.AnchorPoint = Vector2.new(1, 0.5)
+TabArrow.Position = UDim2.new(1, -10, 0.5, 0)
+TabArrow.Size = UDim2.fromOffset(24, 30)
+TabArrow.Font = Enum.Font.GothamBold
+TabArrow.Text = "▼"
+TabArrow.TextColor3 = Color3.fromRGB(235, 235, 235)
+TabArrow.TextSize = 17
+TabArrow.Parent = TabSelector
+
+local MainToggle = Instance.new("TextButton")
+MainToggle.Name = "MainToggle"
+MainToggle.Size = UDim2.new(0, 103, 0, 34)
+MainToggle.Position = UDim2.new(0, 323, 0, 8)
+MainToggle.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+MainToggle.BorderSizePixel = 0
+MainToggle.Font = Enum.Font.GothamSemibold
+MainToggle.Text = "OFF"
+MainToggle.TextColor3 = Color3.fromRGB(235, 235, 235)
+MainToggle.TextSize = 12
+MainToggle.Parent = Main
+
+local MainToggleCorner = Instance.new("UICorner")
+MainToggleCorner.CornerRadius = UDim.new(0, 9)
+MainToggleCorner.Parent = MainToggle
+
+local Gear = Instance.new("TextButton")
+Gear.Name = "Gear"
+Gear.Size = UDim2.new(0, 34, 0, 34)
+Gear.Position = UDim2.new(0, 433, 0, 8)
+Gear.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+Gear.BorderSizePixel = 0
+Gear.Font = Enum.Font.GothamBold
+Gear.Text = "⚙"
+Gear.TextColor3 = Color3.fromRGB(220, 220, 220)
+Gear.TextSize = 17
+Gear.Parent = Main
+
+local GearCorner = Instance.new("UICorner")
+GearCorner.CornerRadius = UDim.new(0, 9)
+GearCorner.Parent = Gear
+
+local LockButton = Instance.new("TextButton")
+LockButton.Name = "PositionLock"
+LockButton.Size = UDim2.fromOffset(26, 26)
+LockButton.Position = UDim2.new(1, -7, 0, 40)
+LockButton.AnchorPoint = Vector2.new(1, 0)
+LockButton.BackgroundColor3 = Color3.fromRGB(170, 55, 65)
+LockButton.BorderSizePixel = 0
+LockButton.AutoButtonColor = false
+LockButton.Font = Enum.Font.GothamBold
+LockButton.Text = "🔒"
+LockButton.TextSize = 13
+LockButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+LockButton.ZIndex = 15
+LockButton.Parent = Main
+local LockCorner = Instance.new("UICorner")
+LockCorner.CornerRadius = UDim.new(0, 8)
+LockCorner.Parent = LockButton
+
+local function RefreshLockButton()
+    LockButton.BackgroundColor3 = MenuPositionLocked and Color3.fromRGB(45, 155, 85) or Color3.fromRGB(180, 55, 65)
+    LockButton.Text = MenuPositionLocked and "🔒" or "🔓"
+end
+RefreshLockButton()
+
+local SettingsPanel = Instance.new("Frame")
+SettingsPanel.Name = "SettingsPanel"
+SettingsPanel.Position = UDim2.new(0, 0, 0, 50)
+SettingsPanel.Size = UDim2.new(1, 0, 0, 0)
+SettingsPanel.BackgroundColor3 = Color3.fromRGB(28, 28, 28)
+SettingsPanel.BorderSizePixel = 0
+SettingsPanel.ClipsDescendants = true
+SettingsPanel.Parent = Main
+
+local SettingsPanelCorner = Instance.new("UICorner")
+SettingsPanelCorner.CornerRadius = UDim.new(0, 12)
+SettingsPanelCorner.Parent = SettingsPanel
+
+local SettingsPanelStroke = Instance.new("UIStroke")
+SettingsPanelStroke.Color = Color3.fromRGB(70, 70, 70)
+SettingsPanelStroke.Thickness = 1
+SettingsPanelStroke.Transparency = 0.25
+SettingsPanelStroke.Parent = SettingsPanel
+
+local SettingsScroll = Instance.new("ScrollingFrame")
+SettingsScroll.Name = "SettingsScroll"
+SettingsScroll.Position = UDim2.new(0, 8, 0, 8)
+SettingsScroll.Size = UDim2.new(1, -16, 1, -16)
+SettingsScroll.BackgroundTransparency = 1
+SettingsScroll.BorderSizePixel = 0
+SettingsScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+SettingsScroll.ScrollBarThickness = 6
+SettingsScroll.ScrollBarImageColor3 = Color3.fromRGB(145, 75, 255)
+SettingsScroll.ScrollBarImageTransparency = 0.1
+SettingsScroll.ScrollingDirection = Enum.ScrollingDirection.Y
+SettingsScroll.ElasticBehavior = Enum.ElasticBehavior.Always
+SettingsScroll.Active = true
+SettingsScroll.AutomaticCanvasSize = Enum.AutomaticSize.None
+SettingsScroll.Parent = SettingsPanel
+
+local TabDrop = Instance.new("Frame")
+TabDrop.Name = "TabDrop"
+TabDrop.Size = UDim2.new(0, 205, 0, 112)
+TabDrop.Position = UDim2.new(0, 112, 0, 45)
+TabDrop.BackgroundColor3 = Color3.fromRGB(32, 32, 32)
+TabDrop.BorderSizePixel = 0
+TabDrop.Visible = false
+TabDrop.ZIndex = 20
+TabDrop.Parent = Main
+
+local TabDropCorner = Instance.new("UICorner")
+TabDropCorner.CornerRadius = UDim.new(0, 9)
+TabDropCorner.Parent = TabDrop
+
+local TabDropStroke = Instance.new("UIStroke")
+TabDropStroke.Color = Color3.fromRGB(75, 75, 75)
+TabDropStroke.Thickness = 1
+TabDropStroke.Transparency = 0.2
+TabDropStroke.Parent = TabDrop
+
+local AimOption = Instance.new("TextButton")
+AimOption.Name = "AimOption"
+AimOption.Size = UDim2.new(1, -8, 0, 30)
+AimOption.Position = UDim2.new(0, 4, 0, 4)
+AimOption.BackgroundColor3 = Color3.fromRGB(42, 42, 42)
+AimOption.BorderSizePixel = 0
+AimOption.Font = Enum.Font.GothamSemibold
+AimOption.Text = "AIM"
+AimOption.TextColor3 = Color3.fromRGB(235, 235, 235)
+AimOption.TextSize = 11
+AimOption.ZIndex = 21
+AimOption.Parent = TabDrop
+
+local AimOptionCorner = Instance.new("UICorner")
+AimOptionCorner.CornerRadius = UDim.new(0, 7)
+AimOptionCorner.Parent = AimOption
+
+local VisualsOption = Instance.new("TextButton")
+VisualsOption.Name = "VisualsOption"
+VisualsOption.Size = UDim2.new(1, -8, 0, 30)
+VisualsOption.Position = UDim2.new(0, 4, 0, 40)
+VisualsOption.BackgroundColor3 = Color3.fromRGB(42, 42, 42)
+VisualsOption.BorderSizePixel = 0
+VisualsOption.Font = Enum.Font.GothamSemibold
+VisualsOption.Text = "VISUALS"
+VisualsOption.TextColor3 = Color3.fromRGB(235, 235, 235)
+VisualsOption.TextSize = 11
+VisualsOption.ZIndex = 21
+VisualsOption.Parent = TabDrop
+
+local VisualsOptionCorner = Instance.new("UICorner")
+VisualsOptionCorner.CornerRadius = UDim.new(0, 7)
+VisualsOptionCorner.Parent = VisualsOption
+
+local ConfigOption = Instance.new("TextButton")
+ConfigOption.Name = "ConfigOption"
+ConfigOption.Size = UDim2.new(1, -8, 0, 30)
+ConfigOption.Position = UDim2.new(0, 4, 0, 76)
+ConfigOption.BackgroundColor3 = Color3.fromRGB(42, 42, 42)
+ConfigOption.BorderSizePixel = 0
+ConfigOption.Font = Enum.Font.GothamSemibold
+ConfigOption.Text = "CONFIG"
+ConfigOption.TextColor3 = Color3.fromRGB(235, 235, 235)
+ConfigOption.TextSize = 11
+ConfigOption.ZIndex = 21
+ConfigOption.Parent = TabDrop
+
+local ConfigOptionCorner = Instance.new("UICorner")
+ConfigOptionCorner.CornerRadius = UDim.new(0, 7)
+ConfigOptionCorner.Parent = ConfigOption
+
+local Intro = Instance.new("TextLabel")
+Intro.Name = "Intro"
+Intro.BackgroundTransparency = 1
+Intro.Size = UDim2.new(0, 250, 0, 25)
+Intro.Position = UDim2.new(0.5, -125, 0, -30)
+Intro.Font = Enum.Font.GothamMedium
+Intro.Text = "credit: zenle_bear"
+Intro.TextColor3 = Color3.fromRGB(165, 110, 255)
+Intro.TextSize = 11
+Intro.TextTransparency = 1
+Intro.Parent = Main
+
+local FOVGui = Instance.new("ScreenGui")
+FOVGui.Name = "ZenleFOV"
+FOVGui.ResetOnSpawn = false
+FOVGui.IgnoreGuiInset = true
+FOVGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+FOVGui.Parent = PlayerGui
+
+local FOVCircle = Instance.new("Frame")
+FOVCircle.Name = "FOVCircle"
+FOVCircle.AnchorPoint = Vector2.new(0.5, 0.5)
+FOVCircle.Position = UDim2.fromScale(0.5, 0.5)
+FOVCircle.Size = UDim2.fromOffset(240, 240)
+FOVCircle.BackgroundTransparency = 1
+FOVCircle.BorderSizePixel = 0
+FOVCircle.Visible = false
+FOVCircle.Parent = FOVGui
+
+local FOVCorner = Instance.new("UICorner")
+FOVCorner.CornerRadius = UDim.new(1, 0)
+FOVCorner.Parent = FOVCircle
+
+local FOVStroke = Instance.new("UIStroke")
+FOVStroke.Color = Color3.fromRGB(170, 90, 255)
+FOVStroke.Thickness = 1.5
+FOVStroke.Transparency = 0.15
+FOVStroke.Parent = FOVCircle
+
+local function UpdateFOV()
+    if not Camera or not FOVCircle or not FOVCircle.Parent then
+        return
+    end
+
+    local viewport = Camera.ViewportSize
+    local angle = math.clamp(math.floor(tonumber(Settings.AimFOV) or 120), 10, 360)
+    local size = math.max(2, math.min(viewport.X, viewport.Y) * (angle / 180))
+    local visible = Settings.ShowAimFOV == true
+
+    FOVCircle.AnchorPoint = Vector2.new(0.5, 0.5)
+    FOVCircle.Position = UDim2.fromOffset(viewport.X * 0.5, viewport.Y * 0.5)
+
+    if LastFOVAngle ~= angle or LastFOVViewport ~= viewport or LastFOVSize ~= size then
+        FOVCircle.Size = UDim2.fromOffset(size, size)
+        LastFOVAngle = angle
+        LastFOVViewport = viewport
+        LastFOVSize = size
+    end
+
+    if LastFOVVisible ~= visible then
+        FOVCircle.Visible = visible
+        LastFOVVisible = visible
+    end
+end
+local function GetCharacter(player)
+    if not player then
+        return nil
+    end
+
+    return player.Character
+end
+
+local function GetHumanoid(character)
+    if not character then
+        return nil
+    end
+
+    return character:FindFirstChildOfClass("Humanoid")
+end
+
+local function GetRoot(character)
+    if not character then
+        return nil
+    end
+
+    return character:FindFirstChild("HumanoidRootPart")
+end
+
+local function IsAlive(character)
+    local humanoid = GetHumanoid(character)
+    return humanoid and humanoid.Health > 0
+end
+
+local function GetAimPart(character)
+    if not character then
+        return nil
+    end
+
+    local part = character:FindFirstChild(Settings.AimPart)
+
+    if part and part:IsA("BasePart") then
+        return part
+    end
+
+    return character:FindFirstChild("Head")
+        or character:FindFirstChild("HumanoidRootPart")
+end
+
+local function BasicTargetValid(player)
+    if not player or player == LocalPlayer then
+        return false
+    end
+
+    local character = GetCharacter(player)
+
+    if not character or not IsAlive(character) then
+        return false
+    end
+
+    if Settings.AimIgnoreTeam and LocalPlayer.Team ~= nil and player.Team == LocalPlayer.Team then
+        return false
+    end
+
+    local part = GetAimPart(character)
+
+    if not part then
+        return false
+    end
+
+    local root = GetRoot(character)
+
+    if not root then
+        return false
+    end
+
+    local distance = (Camera.CFrame.Position - root.Position).Magnitude
+
+    if distance > Settings.MaxDistance then
+        return false
+    end
+
+    return true
+end
+
+local RaycastParams = RaycastParams.new()
+RaycastParams.FilterType = Enum.RaycastFilterType.Exclude
+
+local function IsVisible(player)
+    local character = GetCharacter(player)
+
+    if not character then
+        return false
+    end
+
+    local part = GetAimPart(character)
+
+    if not part then
+        return false
+    end
+
+    local origin = Camera.CFrame.Position
+    local direction = part.Position - origin
+
+    RaycastParams.FilterDescendantsInstances = {
+        LocalPlayer.Character,
+        Camera
+    }
+
+    local result = workspace:Raycast(origin, direction, RaycastParams)
+
+    if not result then
+        return true
+    end
+
+    return result.Instance:IsDescendantOf(character)
+end
+local function GetClosestTarget()
+    local closestPlayer = nil
+    local closestDistance = math.huge
+    local viewport = Camera.ViewportSize
+    local center = Vector2.new(viewport.X / 2, viewport.Y / 2)
+    local radius = math.min(viewport.X, viewport.Y) * (Settings.AimFOV / 180)
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if BasicTargetValid(player) then
+            if not Settings.VisibleCheck or IsVisible(player) then
+                local character = player.Character
+                local part = GetAimPart(character)
+
+                if part then
+                    local screenPosition, onScreen = Camera:WorldToViewportPoint(part.Position)
+
+                    if onScreen then
+                        local screenDistance = (
+                            Vector2.new(screenPosition.X, screenPosition.Y) - center
+                        ).Magnitude
+
+                        if screenDistance <= radius and screenDistance < closestDistance then
+                            closestDistance = screenDistance
+                            closestPlayer = player
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    return closestPlayer
+end
+
+local function GetCameraHorizontalDirection(position)
+    local cameraPosition = Camera.CFrame.Position
+    local direction = position - cameraPosition
+    direction = Vector3.new(direction.X, 0, direction.Z)
+
+    if direction.Magnitude < 0.001 then
+        return Vector3.new(0, 0, -1)
+    end
+
+    return direction.Unit
+end
+
+local function IsHorizontallyOnScreen(position)
+    local viewport = Camera.ViewportSize
+    local screenPosition = Camera:WorldToViewportPoint(position)
+
+    local horizontalMargin = 80
+
+    return screenPosition.Z > 0
+        and screenPosition.X >= horizontalMargin
+        and screenPosition.X <= viewport.X - horizontalMargin
+end
+
+local function GetCardinalDirection(direction)
+    local cameraLook = Camera.CFrame.LookVector
+    local flatLook = Vector3.new(cameraLook.X, 0, cameraLook.Z)
+
+    if flatLook.Magnitude < 0.001 then
+        return "N"
+    end
+
+    flatLook = flatLook.Unit
+
+    local angle = math.atan2(direction.X, direction.Z) - math.atan2(flatLook.X, flatLook.Z)
+    local degrees = math.deg(angle)
+
+    while degrees > 180 do
+        degrees -= 360
+    end
+
+    while degrees < -180 do
+        degrees += 360
+    end
+
+    if degrees >= -22.5 and degrees < 22.5 then
+        return "FRONT"
+    elseif degrees >= 22.5 and degrees < 67.5 then
+        return "FRONT RIGHT"
+    elseif degrees >= 67.5 and degrees < 112.5 then
+        return "RIGHT"
+    elseif degrees >= 112.5 and degrees < 157.5 then
+        return "BACK RIGHT"
+    elseif degrees >= 157.5 or degrees < -157.5 then
+        return "BACK"
+    elseif degrees >= -157.5 and degrees < -112.5 then
+        return "BACK LEFT"
+    elseif degrees >= -112.5 and degrees < -67.5 then
+        return "LEFT"
+    else
+        return "FRONT LEFT"
+    end
+end
+
+local function CreateAlert(player)
+    local existing = AlertObjects[player]
+
+    if existing then
+        return existing
+    end
+
+    local frame = Instance.new("Frame")
+    frame.Name = "Alert"
+    frame.Size = UDim2.fromOffset(190, 76)
+    frame.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+    frame.BackgroundTransparency = 0.05
+    frame.BorderSizePixel = 0
+    frame.Visible = false
+    frame.ZIndex = 30
+    frame.Parent = ScreenGui
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 10)
+    corner.Parent = frame
+
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = Color3.fromRGB(155, 80, 255)
+    stroke.Thickness = 1.5
+    stroke.Transparency = 0.1
+    stroke.Parent = frame
+
+    local characterImage = Instance.new("ImageLabel")
+    characterImage.Name = "Character"
+    characterImage.Size = UDim2.fromOffset(54, 54)
+    characterImage.Position = UDim2.new(0, 8, 0.5, -27)
+    characterImage.BackgroundColor3 = Color3.fromRGB(38, 38, 38)
+    characterImage.BorderSizePixel = 0
+    characterImage.ZIndex = 31
+    characterImage.Parent = frame
+
+    local imageCorner = Instance.new("UICorner")
+    imageCorner.CornerRadius = UDim.new(0, 8)
+    imageCorner.Parent = characterImage
+
+    local nameLabel = Instance.new("TextLabel")
+    nameLabel.Name = "Name"
+    nameLabel.BackgroundTransparency = 1
+    nameLabel.Position = UDim2.new(0, 70, 0, 6)
+    nameLabel.Size = UDim2.new(1, -76, 0, 16)
+    nameLabel.Font = Enum.Font.GothamBold
+    nameLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    nameLabel.TextSize = 11
+    nameLabel.TextXAlignment = Enum.TextXAlignment.Left
+    nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+    nameLabel.ZIndex = 31
+    nameLabel.Parent = frame
+
+    local usernameLabel = Instance.new("TextLabel")
+    usernameLabel.Name = "Username"
+    usernameLabel.BackgroundTransparency = 1
+    usernameLabel.Position = UDim2.new(0, 70, 0, 22)
+    usernameLabel.Size = UDim2.new(1, -76, 0, 13)
+    usernameLabel.Font = Enum.Font.Gotham
+    usernameLabel.TextColor3 = Color3.fromRGB(170, 170, 170)
+    usernameLabel.TextSize = 9
+    usernameLabel.TextXAlignment = Enum.TextXAlignment.Left
+    usernameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+    usernameLabel.ZIndex = 31
+    usernameLabel.Parent = frame
+
+    local teamLabel = Instance.new("TextLabel")
+    teamLabel.Name = "Team"
+    teamLabel.BackgroundTransparency = 1
+    teamLabel.Position = UDim2.new(0, 70, 0, 36)
+    teamLabel.Size = UDim2.new(1, -76, 0, 12)
+    teamLabel.Font = Enum.Font.Gotham
+    teamLabel.TextColor3 = Color3.fromRGB(220, 220, 220)
+    teamLabel.TextSize = 8
+    teamLabel.TextXAlignment = Enum.TextXAlignment.Left
+    teamLabel.TextTruncate = Enum.TextTruncate.AtEnd
+    teamLabel.ZIndex = 31
+    teamLabel.Parent = frame
+
+    local distanceLabel = Instance.new("TextLabel")
+    distanceLabel.Name = "Distance"
+    distanceLabel.BackgroundTransparency = 1
+    distanceLabel.Position = UDim2.new(0, 70, 0, 49)
+    distanceLabel.Size = UDim2.new(0, 55, 0, 12)
+    distanceLabel.Font = Enum.Font.Gotham
+    distanceLabel.TextColor3 = Color3.fromRGB(180, 180, 180)
+    distanceLabel.TextSize = 8
+    distanceLabel.TextXAlignment = Enum.TextXAlignment.Left
+    distanceLabel.ZIndex = 31
+    distanceLabel.Parent = frame
+
+    local directionLabel = Instance.new("TextLabel")
+    directionLabel.Name = "Direction"
+    directionLabel.BackgroundTransparency = 1
+    directionLabel.Position = UDim2.new(0, 125, 0, 49)
+    directionLabel.Size = UDim2.new(0, 58, 0, 12)
+    directionLabel.Font = Enum.Font.Gotham
+    directionLabel.TextColor3 = Color3.fromRGB(175, 125, 255)
+    directionLabel.TextSize = 7
+    directionLabel.TextXAlignment = Enum.TextXAlignment.Right
+    directionLabel.ZIndex = 31
+    directionLabel.Parent = frame
+
+    local object = {
+        frame = frame,
+        character = characterImage,
+        name = nameLabel,
+        username = usernameLabel,
+        team = teamLabel,
+        distance = distanceLabel,
+        direction = directionLabel,
+        thumbnailLoaded = false,
+        player = player
+    }
+
+    AlertObjects[player] = object
+
+    task.spawn(function()
+        local success, content = pcall(function()
+            return Players:GetUserThumbnailAsync(
+                player.UserId,
+                Enum.ThumbnailType.AvatarBust,
+                Enum.ThumbnailSize.Size180x180
+            )
+        end)
+
+        if success and object.character and object.character.Parent then
+            object.character.Image = content
+            object.thumbnailLoaded = true
+        end
+    end)
+
+    return object
+end
+
+local function DestroyAlert(player)
+    local object = AlertObjects[player]
+
+    if not object then
+        return
+    end
+
+    if object.frame then
+        object.frame:Destroy()
+    end
+
+    AlertObjects[player] = nil
+end
+
+local function UpdateAlert(player, object)
+    if not object then
+        return
+    end
+
+    local character = player.Character
+    local root = GetRoot(character)
+
+    if not character or not root or not IsAlive(character) then
+        object.frame.Visible = false
+        return
+    end
+
+    if not Settings.Show360Alert or not VisualsEnabled then
+        object.frame.Visible = false
+        return
+    end
+
+    if player == LocalPlayer then
+        object.frame.Visible = false
+        return
+    end
+
+    if Settings.VisualsIgnoreTeam
+        and LocalPlayer.Team ~= nil
+        and player.Team == LocalPlayer.Team then
+        object.frame.Visible = false
+        return
+    end
+
+    local distance = (Camera.CFrame.Position - root.Position).Magnitude
+
+    if distance > Settings.VisualsDistance then
+        object.frame.Visible = false
+        return
+    end
+
+    if IsHorizontallyOnScreen(root.Position) then
+        object.frame.Visible = false
+        return
+    end
+
+    local cameraPosition = Camera.CFrame.Position
+    local direction = GetCameraHorizontalDirection(root.Position)
+    local viewport = Camera.ViewportSize
+
+    local screenCenter = Vector2.new(viewport.X / 2, viewport.Y / 2)
+    local cameraLook = Vector3.new(Camera.CFrame.LookVector.X, 0, Camera.CFrame.LookVector.Z)
+
+    if cameraLook.Magnitude < 0.001 then
+        object.frame.Visible = false
+        return
+    end
+
+    cameraLook = cameraLook.Unit
+
+    local right = Vector3.new(cameraLook.Z, 0, -cameraLook.X)
+    local forwardDot = direction:Dot(cameraLook)
+    local rightDot = direction:Dot(right)
+
+    local angle = math.atan2(rightDot, forwardDot)
+    local ringRadius = math.min(viewport.X, viewport.Y) * (Settings.AimFOV / 360)
+    ringRadius = math.clamp(ringRadius, 70, math.min(viewport.X, viewport.Y) * 0.45)
+
+    local edgeX = screenCenter.X + math.sin(angle) * ringRadius
+    local edgeY = screenCenter.Y - math.cos(angle) * ringRadius
+    edgeX = math.clamp(edgeX, 100, viewport.X - 100)
+    edgeY = math.clamp(edgeY, 60, viewport.Y - 60)
+
+    object.frame.Position = UDim2.fromOffset(edgeX - 95, edgeY - 38)
+
+    object.frame.Visible = true
+
+    object.character.Visible = Settings.AlertCharacter
+
+    if Settings.AlertName then
+        object.name.Visible = true
+        object.name.Text = player.DisplayName
+    else
+        object.name.Visible = false
+    end
+
+    if Settings.AlertUsername then
+        object.username.Visible = true
+        object.username.Text = "@" .. player.Name
+    else
+        object.username.Visible = false
+    end
+
+    if Settings.AlertTeam then
+        object.team.Visible = true
+
+        if player.Team then
+            object.team.Text = player.Team.Name
+
+            if Settings.ShowTeamColor then
+                object.team.TextColor3 = player.TeamColor.Color
+            else
+                object.team.TextColor3 = Color3.fromRGB(220, 220, 220)
+            end
+        else
+            object.team.Text = "No Team"
+            object.team.TextColor3 = Color3.fromRGB(220, 220, 220)
+        end
+    else
+        object.team.Visible = false
+    end
+
+    if Settings.AlertDistance then
+        object.distance.Visible = true
+        object.distance.Text = math.floor(distance) .. " studs"
+    else
+        object.distance.Visible = false
+    end
+
+    if Settings.AlertLookDirection then
+        object.direction.Visible = true
+        object.direction.Text = GetCardinalDirection(direction)
+    else
+        object.direction.Visible = false
+    end
+
+    local visibleRows = 0
+    if Settings.AlertName then visibleRows += 1 end
+    if Settings.AlertUsername then visibleRows += 1 end
+    if Settings.AlertTeam then visibleRows += 1 end
+    if Settings.AlertDistance or Settings.AlertLookDirection then visibleRows += 1 end
+    local hasAvatar = Settings.AlertCharacter
+    local compactHeight = math.max(30, 12 + visibleRows * 13)
+    local cardWidth = hasAvatar and 150 or 112
+    local cardHeight = math.max(compactHeight, hasAvatar and 58 or 0)
+    object.frame.Size = UDim2.fromOffset(cardWidth, cardHeight)
+    object.character.Visible = hasAvatar
+    object.character.Size = UDim2.fromOffset(42, 42)
+    object.character.Position = UDim2.new(0, 6, 0.5, -21)
+    local textX = hasAvatar and 54 or 7
+    local textWidth = cardWidth - textX - 6
+    local rowY = 5
+    for _, label in ipairs({object.name, object.username, object.team}) do
+        if label.Visible then
+            label.Position = UDim2.new(0, textX, 0, rowY)
+            label.Size = UDim2.new(1, -textX - 6, 0, 12)
+            rowY += 13
+        end
+    end
+    if object.distance.Visible or object.direction.Visible then
+        object.distance.Position = UDim2.new(0, textX, 0, rowY)
+        object.distance.Size = UDim2.new(0.55, -textX / 2, 0, 11)
+        object.direction.Position = UDim2.new(0.55, 0, 0, rowY)
+        object.direction.Size = UDim2.new(0.45, -6, 0, 11)
+    end
+end
+
+local function CreateVisual(player)
+    if player == LocalPlayer then
+        return nil
+    end
+
+    local existing = VisualObjects[player]
+    local character = player.Character
+
+    if not character then
+        return existing
+    end
+
+    if existing and existing.character == character then
+        return existing
+    end
+
+    if existing then
+        if existing.billboard then
+            existing.billboard:Destroy()
+        end
+
+        if existing.highlight then
+            existing.highlight:Destroy()
+        end
+
+        if existing.outline then
+            existing.outline:Destroy()
+        end
+
+        if existing.box then
+            existing.box:Destroy()
+        end
+
+        if existing.box3D then
+            existing.box3D:Destroy()
+        end
+
+        if existing.outline3D then
+            existing.outline3D:Destroy()
+        end
+
+        if existing.skeletonFolder then
+            existing.skeletonFolder:Destroy()
+        end
+
+        if existing.lookLine then
+            existing.lookLine:Destroy()
+        end
+
+        if existing.lookTip then
+            existing.lookTip:Destroy()
+        end
+    end
+
+    local object = {
+        player = player,
+        character = character,
+        billboard = nil,
+        highlight = nil,
+        outline = nil,
+        box = nil,
+        box3D = nil,
+        outline3D = nil,
+        skeletonFolder = nil,
+        lookLine = nil,
+        lookTip = nil
+    }
+
+    VisualObjects[player] = object
+
+    return object
+end
+
+local function CreateBillboard(object)
+    if object.billboard and object.billboard.Parent then
+        return object.billboard
+    end
+
+    local root = GetRoot(object.character)
+
+    if not root then
+        return nil
+    end
+
+    local billboard = Instance.new("BillboardGui")
+    billboard.Name = "ZenleInformation"
+    billboard.Adornee = root
+    billboard.Size = UDim2.fromOffset(170, 75)
+    billboard.StudsOffset = Vector3.new(0, 3.2, 0)
+    billboard.AlwaysOnTop = true
+    billboard.MaxDistance = Settings.VisualsDistance
+    billboard.Parent = root
+
+    local container = Instance.new("Frame")
+    container.Name = "Container"
+    container.Size = UDim2.fromScale(1, 1)
+    container.BackgroundTransparency = 1
+    container.Parent = billboard
+
+    local layout = Instance.new("UIListLayout")
+    layout.FillDirection = Enum.FillDirection.Vertical
+    layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+    layout.VerticalAlignment = Enum.VerticalAlignment.Center
+    layout.Padding = UDim.new(0, 1)
+    layout.Parent = container
+
+    local nameLabel = Instance.new("TextLabel")
+    nameLabel.Name = "Name"
+    nameLabel.Size = UDim2.new(1, 0, 0, 18)
+    nameLabel.BackgroundTransparency = 1
+    nameLabel.Font = Enum.Font.GothamBold
+    nameLabel.TextSize = 12
+    nameLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    nameLabel.TextStrokeTransparency = 0.5
+    nameLabel.Parent = container
+
+    local usernameLabel = Instance.new("TextLabel")
+    usernameLabel.Name = "Username"
+    usernameLabel.Size = UDim2.new(1, 0, 0, 15)
+    usernameLabel.BackgroundTransparency = 1
+    usernameLabel.Font = Enum.Font.Gotham
+    usernameLabel.TextSize = 9
+    usernameLabel.TextColor3 = Color3.fromRGB(185, 185, 185)
+    usernameLabel.TextStrokeTransparency = 0.6
+    usernameLabel.Parent = container
+
+    local teamLabel = Instance.new("TextLabel")
+    teamLabel.Name = "Team"
+    teamLabel.Size = UDim2.new(1, 0, 0, 15)
+    teamLabel.BackgroundTransparency = 1
+    teamLabel.Font = Enum.Font.Gotham
+    teamLabel.TextSize = 9
+    teamLabel.TextColor3 = Color3.fromRGB(220, 220, 220)
+    teamLabel.TextStrokeTransparency = 0.6
+    teamLabel.Parent = container
+
+    local distanceLabel = Instance.new("TextLabel")
+    distanceLabel.Name = "Distance"
+    distanceLabel.Size = UDim2.new(1, 0, 0, 15)
+    distanceLabel.BackgroundTransparency = 1
+    distanceLabel.Font = Enum.Font.Gotham
+    distanceLabel.TextSize = 9
+    distanceLabel.TextColor3 = Color3.fromRGB(190, 190, 190)
+    distanceLabel.TextStrokeTransparency = 0.6
+    distanceLabel.Parent = container
+
+    object.billboard = billboard
+
+    return billboard
+end
+
+local function UpdateBillboard(object, distance)
+    if not Settings.ShowName
+        and not Settings.ShowUsername
+        and not Settings.ShowTeam
+        and not Settings.ShowDistance then
+        if object.billboard then
+            object.billboard.Enabled = false
+        end
+        return
+    end
+
+    local billboard = CreateBillboard(object)
+
+    if not billboard then
+        return
+    end
+
+    billboard.Enabled = true
+    billboard.MaxDistance = Settings.VisualsDistance
+
+    local container = billboard:FindFirstChild("Container")
+
+    if not container then
+        return
+    end
+
+    local nameLabel = container:FindFirstChild("Name")
+    local usernameLabel = container:FindFirstChild("Username")
+    local teamLabel = container:FindFirstChild("Team")
+    local distanceLabel = container:FindFirstChild("Distance")
+
+    if nameLabel then
+        nameLabel.Visible = Settings.ShowName and Settings.ShowDisplayName
+        nameLabel.Text = object.player.DisplayName
+    end
+
+    if usernameLabel then
+        usernameLabel.Visible = Settings.ShowUsername
+        usernameLabel.Text = "@" .. object.player.Name
+    end
+
+    if teamLabel then
+        teamLabel.Visible = Settings.ShowTeam
+
+        if object.player.Team then
+            teamLabel.Text = object.player.Team.Name
+
+            if Settings.ShowTeamColor then
+                teamLabel.TextColor3 = object.player.TeamColor.Color
+            else
+                teamLabel.TextColor3 = Color3.fromRGB(220, 220, 220)
+            end
+        else
+            teamLabel.Text = "No Team"
+            teamLabel.TextColor3 = Color3.fromRGB(220, 220, 220)
+        end
+    end
+
+    if distanceLabel then
+        distanceLabel.Visible = Settings.ShowDistance
+        distanceLabel.Text = math.floor(distance) .. " studs"
+    end
+end
+local function CreateHighlight(object)
+    if object.highlight and object.highlight.Parent then
+        return object.highlight
+    end
+
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "ZenleHighlight"
+    highlight.Adornee = object.character
+    highlight.FillColor = Color3.fromRGB(145, 75, 255)
+    highlight.FillTransparency = 0.75
+    highlight.OutlineColor = Color3.fromRGB(190, 125, 255)
+    highlight.OutlineTransparency = 0.1
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    highlight.Parent = object.character
+
+    object.highlight = highlight
+
+    return highlight
+end
+
+local function CreateOutline(object)
+    if object.outline and object.outline.Parent then
+        return object.outline
+    end
+
+    local outline = Instance.new("Highlight")
+    outline.Name = "ZenleOutline"
+    outline.Adornee = object.character
+    outline.FillTransparency = 1
+    outline.OutlineColor = Color3.fromRGB(170, 90, 255)
+    outline.OutlineTransparency = 0
+    outline.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    outline.Parent = object.character
+
+    object.outline = outline
+
+    return outline
+end
+
+local function CreateBox(object)
+    if object.box and object.box.Parent then
+        return object.box
+    end
+
+    local box = Instance.new("Frame")
+    box.Name = "ZenleBox"
+    box.BackgroundTransparency = 1
+    box.BorderSizePixel = 0
+    box.Visible = false
+    box.Parent = ScreenGui
+
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = Color3.fromRGB(170, 90, 255)
+    stroke.Thickness = 1
+    stroke.Transparency = 0
+    stroke.Parent = box
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 2)
+    corner.Parent = box
+
+    object.box = box
+
+    return box
+end
+
+local function GetCharacterBounds(character)
+    local parts = {}
+
+    for _, item in ipairs(character:GetDescendants()) do
+        if item:IsA("BasePart") then
+            table.insert(parts, item)
+        end
+    end
+
+    if #parts == 0 then
+        return nil
+    end
+
+    local minX = math.huge
+    local minY = math.huge
+    local maxX = -math.huge
+    local maxY = -math.huge
+    local found = false
+
+    for _, part in ipairs(parts) do
+        local cf = part.CFrame
+        local size = part.Size
+
+        local corners = {
+            cf * Vector3.new(-size.X / 2, -size.Y / 2, -size.Z / 2),
+            cf * Vector3.new(-size.X / 2, -size.Y / 2, size.Z / 2),
+            cf * Vector3.new(-size.X / 2, size.Y / 2, -size.Z / 2),
+            cf * Vector3.new(-size.X / 2, size.Y / 2, size.Z / 2),
+            cf * Vector3.new(size.X / 2, -size.Y / 2, -size.Z / 2),
+            cf * Vector3.new(size.X / 2, -size.Y / 2, size.Z / 2),
+            cf * Vector3.new(size.X / 2, size.Y / 2, -size.Z / 2),
+            cf * Vector3.new(size.X / 2, size.Y / 2, size.Z / 2)
+        }
+
+        for _, cornerPosition in ipairs(corners) do
+            local screenPosition, visible = Camera:WorldToViewportPoint(cornerPosition)
+
+            if visible or screenPosition.Z > 0 then
+                found = true
+                minX = math.min(minX, screenPosition.X)
+                minY = math.min(minY, screenPosition.Y)
+                maxX = math.max(maxX, screenPosition.X)
+                maxY = math.max(maxY, screenPosition.Y)
+            end
+        end
+    end
+
+    if not found then
+        return nil
+    end
+
+    return minX, minY, maxX, maxY
+end
+
+local function UpdateBox(object)
+    if not object.box then
+        return
+    end
+
+    if not Settings.ShowBox then
+        object.box.Visible = false
+        return
+    end
+
+    local minX, minY, maxX, maxY = GetCharacterBounds(object.character)
+
+    if not minX then
+        object.box.Visible = false
+        return
+    end
+
+    local viewport = Camera.ViewportSize
+
+    minX = math.clamp(minX, -100, viewport.X + 100)
+    maxX = math.clamp(maxX, -100, viewport.X + 100)
+    minY = math.clamp(minY, -100, viewport.Y + 100)
+    maxY = math.clamp(maxY, -100, viewport.Y + 100)
+
+    object.box.Position = UDim2.fromOffset(minX, minY)
+    object.box.Size = UDim2.fromOffset(
+        math.max(2, maxX - minX),
+        math.max(2, maxY - minY)
+    )
+    object.box.Visible = true
+end
+
+local function Create3DBox(object)
+    if object.box3D and object.box3D.Parent then
+        return object.box3D
+    end
+
+    local root = GetRoot(object.character)
+
+    if not root then
+        return nil
+    end
+
+    local box = Instance.new("BoxHandleAdornment")
+    box.Name = "Zenle3DBox"
+    box.Adornee = root
+    box.AlwaysOnTop = true
+    box.ZIndex = 5
+    box.Transparency = 0.8
+    box.Color3 = Color3.fromRGB(165, 85, 255)
+    box.Size = object.character:GetExtentsSize()
+    box.CFrame = CFrame.new()
+    box.Parent = root
+
+    object.box3D = box
+
+    return box
+end
+
+local function Update3DBox(object)
+    if not Settings.Show3DBox then
+        if object.box3D then
+            object.box3D.Visible = false
+        end
+        return
+    end
+
+    local root = GetRoot(object.character)
+
+    if not root then
+        return
+    end
+
+    local box = Create3DBox(object)
+
+    if not box then
+        return
+    end
+
+    box.Size = object.character:GetExtentsSize()
+    box.Visible = true
+end
+
+local function Create3DOutline(object)
+    if object.outline3D and object.outline3D.Parent then
+        return object.outline3D
+    end
+
+    local outline = Instance.new("SelectionBox")
+    outline.Name = "Zenle3DOutline"
+    outline.Adornee = object.character
+    outline.LineThickness = 0.03
+    outline.Color3 = Color3.fromRGB(175, 95, 255)
+    outline.SurfaceTransparency = 1
+    outline.Transparency = 0
+    outline.Parent = object.character
+
+    object.outline3D = outline
+
+    return outline
+end
+
+local function Update3DOutline(object)
+    if not Settings.Show3DOutline then
+        if object.outline3D then
+            object.outline3D.Visible = false
+        end
+        return
+    end
+
+    local outline = Create3DOutline(object)
+
+    if outline then
+        outline.Adornee = object.character
+        outline.Visible = true
+    end
+end
+
+local SkeletonPairsR15 = {
+    {"Head", "UpperTorso"},
+    {"UpperTorso", "LowerTorso"},
+    {"UpperTorso", "LeftUpperArm"},
+    {"LeftUpperArm", "LeftLowerArm"},
+    {"LeftLowerArm", "LeftHand"},
+    {"UpperTorso", "RightUpperArm"},
+    {"RightUpperArm", "RightLowerArm"},
+    {"RightLowerArm", "RightHand"},
+    {"LowerTorso", "LeftUpperLeg"},
+    {"LeftUpperLeg", "LeftLowerLeg"},
+    {"LeftLowerLeg", "LeftFoot"},
+    {"LowerTorso", "RightUpperLeg"},
+    {"RightUpperLeg", "RightLowerLeg"},
+    {"RightLowerLeg", "RightFoot"}
+}
+
+local SkeletonPairsR6 = {
+    {"Head", "Torso"},
+    {"Torso", "Left Arm"},
+    {"Torso", "Right Arm"},
+    {"Torso", "Left Leg"},
+    {"Torso", "Right Leg"}
+}
+
+local function CreateSkeleton(object)
+    if object.skeletonFolder and object.skeletonFolder.Parent then
+        return object.skeletonFolder
+    end
+
+    local folder = Instance.new("Folder")
+    folder.Name = "ZenleSkeleton"
+    folder.Parent = object.character
+
+    local humanoid = GetHumanoid(object.character)
+    local pairsList = SkeletonPairsR15
+
+    if humanoid and humanoid.RigType == Enum.HumanoidRigType.R6 then
+        pairsList = SkeletonPairsR6
+    end
+
+    local attachments = {}
+
+    for _, pair in ipairs(pairsList) do
+        local partA = object.character:FindFirstChild(pair[1])
+        local partB = object.character:FindFirstChild(pair[2])
+
+        if partA and partB and partA:IsA("BasePart") and partB:IsA("BasePart") then
+            local attachmentA = Instance.new("Attachment")
+            attachmentA.Name = "A"
+            attachmentA.Parent = partA
+
+            local attachmentB = Instance.new("Attachment")
+            attachmentB.Name = "B"
+            attachmentB.Parent = partB
+
+            local beam = Instance.new("Beam")
+            beam.Name = "Bone"
+            beam.Attachment0 = attachmentA
+            beam.Attachment1 = attachmentB
+            beam.FaceCamera = true
+            beam.Width0 = 0.035
+            beam.Width1 = 0.035
+            beam.Color = ColorSequence.new(Color3.fromRGB(170, 90, 255))
+            beam.Transparency = NumberSequence.new(0.1)
+            beam.LightEmission = 1
+            beam.Parent = folder
+
+            table.insert(attachments, attachmentA)
+            table.insert(attachments, attachmentB)
+        end
+    end
+
+    object.skeletonFolder = folder
+
+    return folder
+end
+
+local function UpdateSkeleton(object)
+    if not Settings.ShowSkeleton then
+        if object.skeletonFolder then
+            object.skeletonFolder.Parent = nil
+        end
+        return
+    end
+
+    local folder = CreateSkeleton(object)
+
+    if folder then
+        folder.Parent = object.character
+
+        for _, item in ipairs(folder:GetChildren()) do
+            if item:IsA("Beam") then
+                item.Enabled = true
+            end
+        end
+    end
+end
+
+local function CreateLookDirection(object)
+    if object.lookLine and object.lookTip then
+        return object.lookLine, object.lookTip
+    end
+
+    local root = GetRoot(object.character)
+
+    if not root then
+        return nil, nil
+    end
+
+    local line = Instance.new("Part")
+    line.Name = "ZenleLookLine"
+    line.Anchored = true
+    line.CanCollide = false
+    line.CanTouch = false
+    line.CanQuery = false
+    line.Material = Enum.Material.Neon
+    line.Color = Color3.fromRGB(170, 90, 255)
+    line.Transparency = 0.15
+    line.Size = Vector3.new(0.08, 0.08, 3)
+    line.Parent = workspace
+
+    local tip = Instance.new("Part")
+    tip.Name = "ZenleLookTip"
+    tip.Shape = Enum.PartType.Ball
+    tip.Anchored = true
+    tip.CanCollide = false
+    tip.CanTouch = false
+    tip.CanQuery = false
+    tip.Material = Enum.Material.Neon
+    tip.Color = Color3.fromRGB(205, 150, 255)
+    tip.Transparency = 0.05
+    tip.Size = Vector3.new(0.22, 0.22, 0.22)
+    tip.Parent = workspace
+
+    object.lookLine = line
+    object.lookTip = tip
+
+    return line, tip
+end
+
+local function UpdateLookDirection(object)
+    if not Settings.ShowLookDirection then
+        if object.lookLine then
+            object.lookLine.Transparency = 1
+        end
+
+        if object.lookTip then
+            object.lookTip.Transparency = 1
+        end
+
+        return
+    end
+
+    local root = GetRoot(object.character)
+
+    if not root then
+        return
+    end
+
+    local line, tip = CreateLookDirection(object)
+
+    if not line or not tip then
+        return
+    end
+
+    local startPosition = root.Position + Vector3.new(0, 1, 0)
+    local direction = root.CFrame.LookVector
+    local length = 3.5
+    local endPosition = startPosition + direction * length
+
+    line.Transparency = 0.15
+    tip.Transparency = 0.05
+
+    line.Size = Vector3.new(0.08, 0.08, length)
+    line.CFrame = CFrame.lookAt(
+        (startPosition + endPosition) / 2,
+        endPosition
+    )
+
+    tip.CFrame = CFrame.new(endPosition)
+end
+
+local function UpdateVisual(object)
+    local player = object.player
+    local character = player.Character
+
+    if not character then
+        return
+    end
+
+    if object.character ~= character then
+        object = CreateVisual(player)
+
+        if not object then
+            return
+        end
+    end
+
+    local root = GetRoot(character)
+
+    if not root or not IsAlive(character) then
+        if object.billboard then
+            object.billboard.Enabled = false
+        end
+
+        if object.highlight then
+            object.highlight.Enabled = false
+        end
+
+        if object.outline then
+            object.outline.Enabled = false
+        end
+
+        if object.box then
+            object.box.Visible = false
+        end
+
+        if object.box3D then
+            object.box3D.Visible = false
+        end
+
+        if object.outline3D then
+            object.outline3D.Visible = false
+        end
+
+        return
+    end
+
+    if Settings.VisualsIgnoreTeam
+        and LocalPlayer.Team ~= nil
+        and player.Team == LocalPlayer.Team then
+        if object.billboard then
+            object.billboard.Enabled = false
+        end
+
+        if object.highlight then
+            object.highlight.Enabled = false
+        end
+
+        if object.outline then
+            object.outline.Enabled = false
+        end
+
+        if object.box then
+            object.box.Visible = false
+        end
+
+        if object.box3D then
+            object.box3D.Visible = false
+        end
+
+        if object.outline3D then
+            object.outline3D.Visible = false
+        end
+
+        if object.lookLine then
+            object.lookLine.Transparency = 1
+        end
+
+        if object.lookTip then
+            object.lookTip.Transparency = 1
+        end
+
+        return
+    end
+
+    local distance = (Camera.CFrame.Position - root.Position).Magnitude
+
+    if distance > Settings.VisualsDistance then
+        if object.billboard then
+            object.billboard.Enabled = false
+        end
+
+        if object.highlight then
+            object.highlight.Enabled = false
+        end
+
+        if object.outline then
+            object.outline.Enabled = false
+        end
+
+        if object.box then
+            object.box.Visible = false
+        end
+
+        if object.box3D then
+            object.box3D.Visible = false
+        end
+
+        if object.outline3D then
+            object.outline3D.Visible = false
+        end
+
+        if object.lookLine then
+            object.lookLine.Transparency = 1
+        end
+
+        if object.lookTip then
+            object.lookTip.Transparency = 1
+        end
+
+        return
+    end
+
+    UpdateBillboard(object, distance)
+
+    if Settings.ShowHighlight then
+        local highlight = CreateHighlight(object)
+        highlight.Enabled = true
+    elseif object.highlight then
+        object.highlight.Enabled = false
+    end
+
+    if Settings.ShowOutline then
+        local outline = CreateOutline(object)
+        outline.Enabled = true
+    elseif object.outline then
+        object.outline.Enabled = false
+    end
+
+    if Settings.ShowBox then
+        CreateBox(object)
+    else
+        if object.box then
+            object.box.Visible = false
+        end
+    end
+
+    UpdateBox(object)
+    Update3DBox(object)
+    Update3DOutline(object)
+    UpdateSkeleton(object)
+    UpdateLookDirection(object)
+end
+
+local function ClearVisual(player)
+    local object = VisualObjects[player]
+
+    if object then
+        if object.billboard then
+            object.billboard:Destroy()
+        end
+
+        if object.highlight then
+            object.highlight:Destroy()
+        end
+
+        if object.outline then
+            object.outline:Destroy()
+        end
+
+        if object.box then
+            object.box:Destroy()
+        end
+
+        if object.box3D then
+            object.box3D:Destroy()
+        end
+
+        if object.outline3D then
+            object.outline3D:Destroy()
+        end
+
+        if object.skeletonFolder then
+            object.skeletonFolder:Destroy()
+        end
+
+        if object.lookLine then
+            object.lookLine:Destroy()
+        end
+
+        if object.lookTip then
+            object.lookTip:Destroy()
+        end
+
+        VisualObjects[player] = nil
+    end
+
+    DestroyAlert(player)
+end
+
+local function ClearAllVisuals()
+    for player in pairs(VisualObjects) do
+        ClearVisual(player)
+    end
+
+    for player in pairs(AlertObjects) do
+        DestroyAlert(player)
+    end
+end
+local function CreateSection(text, y)
+    local holder = Instance.new("Frame")
+    holder.Name = "Section"
+    holder.Size = UDim2.new(1, -12, 0, 28)
+    holder.Position = UDim2.new(0, 6, 0, y or 0)
+    holder.BackgroundTransparency = 1
+    holder.Parent = SettingsScroll
+
+    local line = Instance.new("Frame")
+    line.Size = UDim2.new(1, -120, 0, 1)
+    line.Position = UDim2.new(0, 110, 0.5, 0)
+    line.BackgroundColor3 = Color3.fromRGB(70, 70, 70)
+    line.BackgroundTransparency = 0.35
+    line.BorderSizePixel = 0
+    line.Parent = holder
+
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(0, 105, 1, 0)
+    label.Position = UDim2.new(0, 0, 0, 0)
+    label.BackgroundTransparency = 1
+    label.Font = Enum.Font.GothamBold
+    label.Text = text
+    label.TextColor3 = Color3.fromRGB(160, 110, 235)
+    label.TextSize = 10
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = holder
+
+    return holder
+end
+
+local function CreateToggle(text, value, callback, options)
+    options = options or {}
+
+    local height = options.Height or 42
+    local x = options.X or 6
+    local widthOffset = options.WidthOffset or 12
+    local textSize = options.TextSize or 11
+
+    local holder = Instance.new("Frame")
+    holder.Name = "ToggleHolder"
+    holder.Size = UDim2.new(1, -widthOffset, 0, height)
+    holder.Position = UDim2.new(0, x, 0, 0)
+    holder.BackgroundTransparency = 1
+    holder.Parent = SettingsScroll
+
+    local label = Instance.new("TextLabel")
+    label.BackgroundTransparency = 1
+    label.Position = UDim2.new(0, 4, 0, 0)
+    label.Size = UDim2.new(1, -66, 1, 0)
+    label.Font = options.Font or Enum.Font.GothamMedium
+    label.Text = text
+    label.TextColor3 = options.TextColor or Color3.fromRGB(235, 235, 235)
+    label.TextSize = textSize
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = holder
+
+    local switch = Instance.new("TextButton")
+    switch.Name = "Switch"
+    switch.AutoButtonColor = false
+    switch.Size = UDim2.fromOffset(options.SwitchWidth or 44, options.SwitchHeight or 22)
+    switch.Position = UDim2.new(1, -(options.SwitchWidth or 44), 0.5, -(options.SwitchHeight or 22) / 2)
+    switch.BackgroundColor3 = value and Color3.fromRGB(55, 180, 95) or Color3.fromRGB(180, 55, 65)
+    switch.BorderSizePixel = 0
+    switch.Text = ""
+    switch.Parent = holder
+
+    local switchCorner = Instance.new("UICorner")
+    switchCorner.CornerRadius = UDim.new(1, 0)
+    switchCorner.Parent = switch
+
+    local knob = Instance.new("Frame")
+    knob.Name = "Knob"
+    knob.Size = UDim2.fromOffset(16, 16)
+    knob.Position = value
+        and UDim2.new(1, -19, 0.5, -8)
+        or UDim2.new(0, 3, 0.5, -8)
+    knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    knob.BorderSizePixel = 0
+    knob.Parent = switch
+
+    local knobCorner = Instance.new("UICorner")
+    knobCorner.CornerRadius = UDim.new(1, 0)
+    knobCorner.Parent = knob
+
+    local state = value
+
+    local control = {
+        holder = holder,
+        label = label,
+        switch = switch,
+        knob = knob,
+        value = function()
+            return state
+        end
+    }
+
+    function control.set(newValue, animated, invoke)
+        state = newValue and true or false
+
+        local targetColor = state
+            and Color3.fromRGB(55, 180, 95)
+            or Color3.fromRGB(180, 55, 65)
+
+        local targetPosition = state
+            and UDim2.new(1, -19, 0.5, -8)
+            or UDim2.new(0, 3, 0.5, -8)
+
+        if animated == false then
+            switch.BackgroundColor3 = targetColor
+            knob.Position = targetPosition
+        else
+            TweenService:Create(
+                switch,
+                TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+                {BackgroundColor3 = targetColor}
+            ):Play()
+            TweenService:Create(
+                knob,
+                TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+                {Position = targetPosition}
+            ):Play()
+        end
+
+        if invoke ~= false and callback then
+            callback(state)
+        end
+    end
+
+    Connect(switch.MouseButton1Click, function()
+        control.set(not state, true, true)
+    end)
+
+    return control
+end
+
+local function CreateSubToggle(text, value, callback)
+    local control = CreateToggle(
+        text,
+        value,
+        callback,
+        {
+            Height = 32,
+            X = 30,
+            WidthOffset = 60,
+            TextSize = 9,
+            TextColor = Color3.fromRGB(185, 185, 185),
+            Font = Enum.Font.Gotham
+        }
+    )
+
+    control.holder.Size = UDim2.new(1, -60, 0, 0)
+    control.holder.Visible = false
+
+    function control.setVisible(visible, animated)
+        visible = visible and true or false
+
+        local targetSize = visible
+            and UDim2.new(1, -60, 0, 32)
+            or UDim2.new(1, -60, 0, 0)
+
+        if visible then
+            control.holder.Visible = true
+        end
+
+        if animated == false then
+            control.holder.Size = targetSize
+            control.holder.Visible = visible
+        else
+            local tween = TweenService:Create(
+                control.holder,
+                TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+                {Size = targetSize}
+            )
+            tween:Play()
+            if not visible then
+                task.delay(0.19, function()
+                    if control.holder and control.holder.Parent then
+                        control.holder.Visible = false
+                    end
+                end)
+            end
+        end
+    end
+
+    return control
+end
+
+local function CreateSlider(text, minimum, maximum, value, callback)
+    local holder = Instance.new("Frame")
+    holder.Name = "SliderHolder"
+    holder.Size = UDim2.new(1, -12, 0, 58)
+    holder.BackgroundTransparency = 1
+    holder.Parent = SettingsScroll
+
+    local label = Instance.new("TextLabel")
+    label.BackgroundTransparency = 1
+    label.Position = UDim2.new(0, 4, 0, 0)
+    label.Size = UDim2.new(0.7, 0, 0, 22)
+    label.Font = Enum.Font.GothamMedium
+    label.Text = text
+    label.TextColor3 = Color3.fromRGB(235, 235, 235)
+    label.TextSize = 10
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = holder
+
+    local valueLabel = Instance.new("TextLabel")
+    valueLabel.BackgroundTransparency = 1
+    valueLabel.Position = UDim2.new(0.7, 0, 0, 0)
+    valueLabel.Size = UDim2.new(0.3, -4, 0, 22)
+    valueLabel.Font = Enum.Font.GothamMedium
+    valueLabel.TextColor3 = Color3.fromRGB(175, 115, 255)
+    valueLabel.TextSize = 10
+    valueLabel.TextXAlignment = Enum.TextXAlignment.Right
+    valueLabel.Parent = holder
+
+    local track = Instance.new("Frame")
+    track.Name = "Track"
+    track.Position = UDim2.new(0, 4, 0, 31)
+    track.Size = UDim2.new(1, -8, 0, 6)
+    track.BackgroundColor3 = Color3.fromRGB(55, 55, 55)
+    track.BorderSizePixel = 0
+    track.Parent = holder
+
+    local trackCorner = Instance.new("UICorner")
+    trackCorner.CornerRadius = UDim.new(1, 0)
+    trackCorner.Parent = track
+
+    local fill = Instance.new("Frame")
+    fill.Name = "Fill"
+    fill.Size = UDim2.new(0, 0, 1, 0)
+    fill.BackgroundColor3 = Color3.fromRGB(155, 80, 255)
+    fill.BorderSizePixel = 0
+    fill.Parent = track
+
+    local fillCorner = Instance.new("UICorner")
+    fillCorner.CornerRadius = UDim.new(1, 0)
+    fillCorner.Parent = fill
+
+    local knob = Instance.new("Frame")
+    knob.Name = "Knob"
+    knob.AnchorPoint = Vector2.new(0.5, 0.5)
+    knob.Size = UDim2.fromOffset(14, 14)
+    knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    knob.BorderSizePixel = 0
+    knob.Parent = track
+
+    local knobCorner = Instance.new("UICorner")
+    knobCorner.CornerRadius = UDim.new(1, 0)
+    knobCorner.Parent = knob
+
+    local currentValue = math.clamp(value, minimum, maximum)
+
+    local function UpdateVisual()
+        local alpha = (currentValue - minimum) / (maximum - minimum)
+
+        local fillTween = TweenService:Create(
+            fill,
+            TweenInfo.new(0.055, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+            {Size = UDim2.new(alpha, 0, 1, 0)}
+        )
+        local knobTween = TweenService:Create(
+            knob,
+            TweenInfo.new(0.055, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+            {Position = UDim2.new(alpha, 0, 0.5, 0)}
+        )
+        fillTween:Play()
+        knobTween:Play()
+        valueLabel.Text = tostring(math.floor(currentValue + 0.5))
+    end
+
+    local function SetValue(newValue, invoke)
+        currentValue = math.clamp(newValue, minimum, maximum)
+        UpdateVisual()
+
+        if invoke ~= false and callback then
+            callback(currentValue)
+        end
+    end
+
+    UpdateVisual()
+
+    local function InputToValue(input)
+        local absolute = track.AbsolutePosition
+        local size = track.AbsoluteSize.X
+        local alpha = math.clamp(
+            (input.Position.X - absolute.X) / size,
+            0,
+            1
+        )
+
+        return minimum + (maximum - minimum) * alpha
+    end
+
+    Connect(track.InputBegan, function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            ActiveSlider = {
+                set = function()
+                    SetValue(InputToValue(input))
+                end,
+                track = track
+            }
+
+            SetValue(InputToValue(input))
+        end
+    end)
+
+    Connect(UserInputService.InputChanged, function(input)
+        if not ActiveSlider or ActiveSlider.track ~= track then
+            return
+        end
+
+        if input.UserInputType == Enum.UserInputType.MouseMovement
+            or input.UserInputType == Enum.UserInputType.Touch then
+            local absolute = track.AbsolutePosition
+            local size = track.AbsoluteSize.X
+            local alpha = math.clamp(
+                (input.Position.X - absolute.X) / size,
+                0,
+                1
+            )
+
+            SetValue(minimum + (maximum - minimum) * alpha)
+        end
+    end)
+
+    Connect(UserInputService.InputEnded, function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            ActiveSlider = nil
+        end
+    end)
+
+    return {
+        holder = holder,
+        set = SetValue,
+        get = function()
+            return currentValue
+        end
+    }
+end
+
+local function CreateDropdown(text, options, current, callback)
+    local holder = Instance.new("Frame")
+    holder.Name = "DropdownHolder"
+    holder.Size = UDim2.new(1, -12, 0, 42)
+    holder.BackgroundTransparency = 1
+    holder.Parent = SettingsScroll
+
+    local label = Instance.new("TextLabel")
+    label.BackgroundTransparency = 1
+    label.Position = UDim2.new(0, 4, 0, 0)
+    label.Size = UDim2.new(0.48, 0, 1, 0)
+    label.Font = Enum.Font.GothamMedium
+    label.Text = text
+    label.TextColor3 = Color3.fromRGB(235, 235, 235)
+    label.TextSize = 10
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = holder
+
+    local button = Instance.new("TextButton")
+    button.AutoButtonColor = false
+    button.Size = UDim2.new(0.52, -4, 0, 30)
+    button.Position = UDim2.new(0.48, 0, 0.5, -15)
+    button.BackgroundColor3 = Color3.fromRGB(42, 42, 42)
+    button.BorderSizePixel = 0
+    button.Font = Enum.Font.Gotham
+    button.TextColor3 = Color3.fromRGB(220, 220, 220)
+    button.TextSize = 9
+    button.Text = tostring(current) .. " ▼"
+    button.Parent = holder
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 7)
+    corner.Parent = button
+
+    local list = Instance.new("Frame")
+    list.Name = "List"
+    list.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+    list.BorderSizePixel = 0
+    list.Position = UDim2.new(0.48, 0, 1, 2)
+    list.Size = UDim2.new(0.52, -4, 0, #options * 28)
+    list.Visible = false
+    list.ZIndex = 40
+    list.Parent = holder
+
+    local listCorner = Instance.new("UICorner")
+    listCorner.CornerRadius = UDim.new(0, 7)
+    listCorner.Parent = list
+
+    local currentOption = current
+    local dropdownExpanded = false
+    local expandedHeight = #options * 28
+    local baseHolderHeight = 42
+    local function shiftFollowing(delta)
+        for _, sibling in ipairs(SettingsScroll:GetChildren()) do
+            if sibling ~= holder and sibling:IsA("GuiObject") then
+                local pos = sibling.Position
+                if pos.Y.Offset >= holder.Position.Y.Offset + baseHolderHeight then
+                    TweenService:Create(sibling, TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+                        Position = UDim2.new(pos.X.Scale, pos.X.Offset, pos.Y.Scale, pos.Y.Offset + delta)
+                    }):Play()
+                end
+            end
+        end
+        local canvas = SettingsScroll.CanvasSize.Y.Offset
+        SettingsScroll.CanvasSize = UDim2.new(0, 0, 0, math.max(0, canvas + delta))
+    end
+    local function setDropdownOpen(open)
+        if dropdownExpanded == open then return end
+        dropdownExpanded = open
+        local delta = open and expandedHeight or -expandedHeight
+        if open then
+            list.Visible = true
+            list.Size = UDim2.new(0.52, -4, 0, 0)
+            TweenService:Create(list, TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+                Size = UDim2.new(0.52, -4, 0, expandedHeight)
+            }):Play()
+        else
+            local tween = TweenService:Create(list, TweenInfo.new(0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+                Size = UDim2.new(0.52, -4, 0, 0)
+            })
+            tween:Play()
+            tween.Completed:Connect(function()
+                if list and list.Parent and not dropdownExpanded then list.Visible = false end
+            end)
+        end
+        TweenService:Create(holder, TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+            Size = UDim2.new(1, -12, 0, baseHolderHeight + (open and expandedHeight or 0))
+        }):Play()
+        shiftFollowing(delta)
+        AimPartDropdownOpen = open
+    end
+
+    for index, option in ipairs(options) do
+        local optionButton = Instance.new("TextButton")
+        optionButton.Size = UDim2.new(1, -6, 0, 26)
+        optionButton.Position = UDim2.new(0, 3, 0, (index - 1) * 28 + 1)
+        optionButton.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+        optionButton.BorderSizePixel = 0
+        optionButton.Font = Enum.Font.Gotham
+        optionButton.Text = tostring(option)
+        optionButton.TextColor3 = Color3.fromRGB(225, 225, 225)
+        optionButton.TextSize = 9
+        optionButton.ZIndex = 41
+        optionButton.Parent = list
+
+        local optionCorner = Instance.new("UICorner")
+        optionCorner.CornerRadius = UDim.new(0, 6)
+        optionCorner.Parent = optionButton
+
+        Connect(optionButton.MouseButton1Click, function()
+            currentOption = option
+            button.Text = tostring(option) .. " ▼"
+            setDropdownOpen(false)
+
+            if callback then
+                callback(option)
+            end
+        end)
+    end
+
+    Connect(button.MouseButton1Click, function()
+        setDropdownOpen(not dropdownExpanded)
+    end)
+
+    return {
+        holder = holder,
+        set = function(value)
+            currentOption = value
+            button.Text = tostring(value) .. " ▼"
+        end,
+        get = function()
+            return currentOption
+        end
+    }
+end
+
+local function ClearSettings()
+    for _, child in ipairs(SettingsScroll:GetChildren()) do
+        child:Destroy()
+    end
+
+    SettingsScroll.CanvasPosition = Vector2.zero
+    SettingsScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+
+    VisualToggleRefs = {}
+    VisualSubToggleRefs = {}
+end
+
+local function GetSettingsHeight()
+    local viewportHeight = Camera.ViewportSize.Y
+
+    if viewportHeight <= 0 then
+        return 500
+    end
+
+    return math.clamp(viewportHeight - 120, 300, 500)
+end
+
+local function UpdateCanvasSize(height)
+    SettingsScroll.CanvasSize = UDim2.new(0, 0, 0, math.max(height + 12, SettingsScroll.AbsoluteSize.Y + 1))
+end
+
+local function BuildAimSettings()
+    ClearSettings()
+
+    local y = 4
+
+    local section = CreateSection("AIM SETTINGS", y)
+    y += section.Size.Y.Offset + 2
+
+    local fov = CreateSlider(
+        "AIM FOV",
+        10,
+        360,
+        Settings.AimFOV,
+        function(value)
+            local nextFOV = math.clamp(math.floor(value + 0.5), 10, 360)
+            if Settings.AimFOV ~= nextFOV then
+                Settings.AimFOV = nextFOV
+                UpdateFOV()
+            end
+        end
+    )
+    fov.holder.Position = UDim2.new(0, 6, 0, y)
+    y += fov.holder.Size.Y.Offset
+
+    local showFov = CreateToggle(
+        "SHOW AIM FOV",
+        Settings.ShowAimFOV,
+        function(value)
+            Settings.ShowAimFOV = value
+            UpdateFOV()
+        end
+    )
+    showFov.holder.Position = UDim2.new(0, 6, 0, y)
+    y += showFov.holder.Size.Y.Offset
+
+    local maxDistance = CreateSlider(
+        "MAX DISTANCE",
+        50,
+        1000,
+        Settings.MaxDistance,
+        function(value)
+            Settings.MaxDistance = math.floor(value)
+        end
+    )
+    maxDistance.holder.Position = UDim2.new(0, 6, 0, y)
+    y += maxDistance.holder.Size.Y.Offset
+
+    local strength = CreateSlider(
+        "AIM STRENGTH",
+        1,
+        100,
+        Settings.AimStrength,
+        function(value)
+            Settings.AimStrength = math.floor(value)
+        end
+    )
+    strength.holder.Position = UDim2.new(0, 6, 0, y)
+    y += strength.holder.Size.Y.Offset
+
+    local targetSection = CreateSection("TARGET", y)
+    y += targetSection.Size.Y.Offset + 2
+
+    local aimPart = CreateDropdown(
+        "AIM PART",
+        {"Head", "HumanoidRootPart", "UpperTorso", "Torso"},
+        Settings.AimPart,
+        function(value)
+            Settings.AimPart = value
+        end
+    )
+    aimPart.holder.Position = UDim2.new(0, 6, 0, y)
+    y += aimPart.holder.Size.Y.Offset
+
+    local visible = CreateToggle(
+        "VISIBLE CHECK",
+        Settings.VisibleCheck,
+        function(value)
+            Settings.VisibleCheck = value
+        end
+    )
+    visible.holder.Position = UDim2.new(0, 6, 0, y)
+    y += visible.holder.Size.Y.Offset
+
+    local ignoreTeam = CreateToggle(
+        "IGNORE TEAM",
+        Settings.AimIgnoreTeam,
+        function(value)
+            Settings.AimIgnoreTeam = value
+        end
+    )
+    ignoreTeam.holder.Position = UDim2.new(0, 6, 0, y)
+    y += ignoreTeam.holder.Size.Y.Offset
+
+    UpdateCanvasSize(y)
+end
+
+local function BuildVisualsSettings()
+    ClearSettings()
+
+    local y = 4
+
+    local information = CreateSection("INFORMATION", y)
+    y += information.Size.Y.Offset + 2
+
+    local displayName = CreateToggle(
+        "DISPLAY NAME",
+        Settings.ShowDisplayName,
+        function(value)
+            Settings.ShowDisplayName = value
+            Settings.ShowName = value
+        end
+    )
+    displayName.holder.Position = UDim2.new(0, 6, 0, y)
+    y += displayName.holder.Size.Y.Offset
+
+    local username = CreateToggle(
+        "USERNAME",
+        Settings.ShowUsername,
+        function(value)
+            Settings.ShowUsername = value
+        end
+    )
+    username.holder.Position = UDim2.new(0, 6, 0, y)
+    y += username.holder.Size.Y.Offset
+
+    local teamToggle = CreateToggle(
+        "TEAM",
+        Settings.ShowTeam,
+        function(value)
+            Settings.ShowTeam = value
+            if VisualSubToggleRefs.TeamColor then
+                VisualSubToggleRefs.TeamColor.setVisible(value, true)
+            end
+        end
+    )
+    teamToggle.holder.Position = UDim2.new(0, 6, 0, y)
+    y += teamToggle.holder.Size.Y.Offset
+
+    local teamColor = CreateSubToggle(
+        "TEAM COLOR",
+        Settings.ShowTeamColor,
+        function(value)
+            Settings.ShowTeamColor = value
+        end
+    )
+    teamColor.holder.Position = UDim2.new(0, 6, 0, y)
+    teamColor.setVisible(Settings.ShowTeam, false)
+    if Settings.ShowTeam then
+        y += 32
+    end
+    VisualSubToggleRefs.TeamColor = teamColor
+
+    local distance = CreateToggle(
+        "DISTANCE",
+        Settings.ShowDistance,
+        function(value)
+            Settings.ShowDistance = value
+        end
+    )
+    distance.holder.Position = UDim2.new(0, 6, 0, y)
+    y += distance.holder.Size.Y.Offset
+
+    local lookDirection = CreateToggle(
+        "LOOK DIRECTION",
+        Settings.ShowLookDirection,
+        function(value)
+            Settings.ShowLookDirection = value
+        end
+    )
+    lookDirection.holder.Position = UDim2.new(0, 6, 0, y)
+    y += lookDirection.holder.Size.Y.Offset
+
+    local outlineSection = CreateSection("OUTLINE", y)
+    y += outlineSection.Size.Y.Offset + 2
+
+    local highlight = CreateToggle(
+        "HIGHLIGHT",
+        Settings.ShowHighlight,
+        function(value)
+            Settings.ShowHighlight = value
+
+            if value then
+                Settings.ShowOutline = false
+
+                if VisualToggleRefs.Outline then
+                    VisualToggleRefs.Outline.set(false, true, false)
+                end
+            end
+        end
+    )
+    highlight.holder.Position = UDim2.new(0, 6, 0, y)
+    y += highlight.holder.Size.Y.Offset
+    VisualToggleRefs.Highlight = highlight
+
+    local outline = CreateToggle(
+        "OUTLINE",
+        Settings.ShowOutline,
+        function(value)
+            Settings.ShowOutline = value
+
+            if value then
+                Settings.ShowHighlight = false
+
+                if VisualToggleRefs.Highlight then
+                    VisualToggleRefs.Highlight.set(false, true, false)
+                end
+            end
+        end
+    )
+    outline.holder.Position = UDim2.new(0, 6, 0, y)
+    y += outline.holder.Size.Y.Offset
+    VisualToggleRefs.Outline = outline
+
+    local outline3D = CreateToggle(
+        "3D OUTLINE",
+        Settings.Show3DOutline,
+        function(value)
+            Settings.Show3DOutline = value
+        end
+    )
+    outline3D.holder.Position = UDim2.new(0, 6, 0, y)
+    y += outline3D.holder.Size.Y.Offset
+
+    local skeleton = CreateToggle(
+        "SKELETON",
+        Settings.ShowSkeleton,
+        function(value)
+            Settings.ShowSkeleton = value
+        end
+    )
+    skeleton.holder.Position = UDim2.new(0, 6, 0, y)
+    y += skeleton.holder.Size.Y.Offset
+
+    local alertSection = CreateSection("ALERT", y)
+    y += alertSection.Size.Y.Offset + 2
+
+    local alert = CreateToggle(
+        "360 ALERT",
+        Settings.Show360Alert,
+        function(value)
+            Settings.Show360Alert = value
+            if VisualSubToggleRefs.AlertCharacter then
+                VisualSubToggleRefs.AlertCharacter.setVisible(value, true)
+                VisualSubToggleRefs.AlertName.setVisible(value, true)
+                VisualSubToggleRefs.AlertUsername.setVisible(value, true)
+                VisualSubToggleRefs.AlertTeam.setVisible(value, true)
+                VisualSubToggleRefs.AlertDistance.setVisible(value, true)
+                VisualSubToggleRefs.AlertLookDirection.setVisible(value, true)
+            end
+        end
+    )
+    alert.holder.Position = UDim2.new(0, 6, 0, y)
+    y += alert.holder.Size.Y.Offset
+
+    local alertCharacter = CreateSubToggle(
+        "CHARACTER",
+        Settings.AlertCharacter,
+        function(value)
+            Settings.AlertCharacter = value
+        end
+    )
+    alertCharacter.holder.Position = UDim2.new(0, 6, 0, y)
+    alertCharacter.setVisible(Settings.Show360Alert, false)
+    if Settings.Show360Alert then
+        y += 32
+    end
+    VisualSubToggleRefs.AlertCharacter = alertCharacter
+
+    local alertName = CreateSubToggle(
+        "NAME",
+        Settings.AlertName,
+        function(value)
+            Settings.AlertName = value
+        end
+    )
+    alertName.holder.Position = UDim2.new(0, 6, 0, y)
+    alertName.setVisible(Settings.Show360Alert, false)
+    if Settings.Show360Alert then
+        y += 32
+    end
+    VisualSubToggleRefs.AlertName = alertName
+
+    local alertUsername = CreateSubToggle(
+        "USERNAME",
+        Settings.AlertUsername,
+        function(value)
+            Settings.AlertUsername = value
+        end
+    )
+    alertUsername.holder.Position = UDim2.new(0, 6, 0, y)
+    alertUsername.setVisible(Settings.Show360Alert, false)
+    if Settings.Show360Alert then
+        y += 32
+    end
+    VisualSubToggleRefs.AlertUsername = alertUsername
+
+    local alertTeam = CreateSubToggle(
+        "TEAM",
+        Settings.AlertTeam,
+        function(value)
+            Settings.AlertTeam = value
+        end
+    )
+    alertTeam.holder.Position = UDim2.new(0, 6, 0, y)
+    alertTeam.setVisible(Settings.Show360Alert, false)
+    if Settings.Show360Alert then
+        y += 32
+    end
+    VisualSubToggleRefs.AlertTeam = alertTeam
+
+    local alertDistance = CreateSubToggle(
+        "DISTANCE",
+        Settings.AlertDistance,
+        function(value)
+            Settings.AlertDistance = value
+        end
+    )
+    alertDistance.holder.Position = UDim2.new(0, 6, 0, y)
+    alertDistance.setVisible(Settings.Show360Alert, false)
+    if Settings.Show360Alert then
+        y += 32
+    end
+    VisualSubToggleRefs.AlertDistance = alertDistance
+
+    local alertLook = CreateSubToggle(
+        "LOOK DIRECTION",
+        Settings.AlertLookDirection,
+        function(value)
+            Settings.AlertLookDirection = value
+        end
+    )
+    alertLook.holder.Position = UDim2.new(0, 6, 0, y)
+    alertLook.setVisible(Settings.Show360Alert, false)
+    if Settings.Show360Alert then
+        y += 32
+    end
+    VisualSubToggleRefs.AlertLookDirection = alertLook
+
+    local filters = CreateSection("FILTERS", y)
+    y += filters.Size.Y.Offset + 2
+
+    local visualIgnoreTeam = CreateToggle(
+        "IGNORE TEAM",
+        Settings.VisualsIgnoreTeam,
+        function(value)
+            Settings.VisualsIgnoreTeam = value
+        end
+    )
+    visualIgnoreTeam.holder.Position = UDim2.new(0, 6, 0, y)
+    y += visualIgnoreTeam.holder.Size.Y.Offset
+
+    local distanceSection = CreateSection("DISTANCE", y)
+    y += distanceSection.Size.Y.Offset + 2
+
+    local visualsDistance = CreateSlider(
+        "VISUALS DISTANCE",
+        50,
+        1500,
+        Settings.VisualsDistance,
+        function(value)
+            Settings.VisualsDistance = math.floor(value)
+        end
+    )
+    visualsDistance.holder.Position = UDim2.new(0, 6, 0, y)
+    y += visualsDistance.holder.Size.Y.Offset
+
+    local cameraSection = CreateSection("CAMERA", y)
+    y += cameraSection.Size.Y.Offset + 2
+
+    local cameraFov = CreateSlider(
+        "CAMERA FOV",
+        40,
+        120,
+        Settings.CameraFOV,
+        function(value)
+            Settings.CameraFOV = math.floor(value + 0.5)
+            if Camera then
+                Camera.FieldOfView = Settings.CameraFOV
+            end
+        end
+    )
+    cameraFov.holder.Position = UDim2.new(0, 6, 0, y)
+    y += cameraFov.holder.Size.Y.Offset
+
+    UpdateCanvasSize(y)
+end
+
+local SelectedConfig = ""
+local ConfigDropdownOpen = false
+local ConfigDropdownFrame
+local ConfigSelectedLabel
+local ConfigNameInput
+local ConfigStatusLabel
+
+local function ConfigTween(instance, duration, properties)
+    local tween = TweenService:Create(instance, TweenInfo.new(duration or 0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), properties)
+    tween:Play()
+    return tween
+end
+
+local function ConfigButton(text, y, parent)
+    local button = Instance.new("TextButton")
+    button.Size = UDim2.new(1, -12, 0, 34)
+    button.Position = UDim2.new(0, 6, 0, y)
+    button.BackgroundColor3 = Color3.fromRGB(43, 36, 58)
+    button.BorderSizePixel = 0
+    button.Font = Enum.Font.GothamSemibold
+    button.Text = text
+    button.TextColor3 = Color3.fromRGB(245, 240, 255)
+    button.TextSize = 11
+    button.AutoButtonColor = false
+    button.Parent = parent
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 8)
+    corner.Parent = button
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = Color3.fromRGB(113, 75, 166)
+    stroke.Transparency = 0.45
+    stroke.Thickness = 1
+    stroke.Parent = button
+    Connect(button.MouseEnter, function()
+        ConfigTween(button, 0.12, {BackgroundColor3 = Color3.fromRGB(66, 48, 91)})
+    end)
+    Connect(button.MouseLeave, function()
+        ConfigTween(button, 0.12, {BackgroundColor3 = Color3.fromRGB(43, 36, 58)})
+    end)
+    return button
+end
+
+local function EnsureConfigsFolder()
+    if not CanUseFileSystem() then return false end
+    local ok = pcall(function()
+        if not isfolder(SettingsFolder) then makefolder(SettingsFolder) end
+        if not isfolder(ConfigsFolder) then makefolder(ConfigsFolder) end
+    end)
+    return ok
+end
+
+local function SafeConfigName(name)
+    name = tostring(name or "")
+    name = name:gsub("[^%w%-%_ ]", ""):gsub("^%s+", ""):gsub("%s+$", "")
+    name = name:gsub("%s+", "_")
+    if #name > 32 then name = name:sub(1, 32) end
+    return name
+end
+
+local function GetConfigNames()
+    local names = {}
+    if not EnsureConfigsFolder() or type(listfiles) ~= "function" then return names end
+    local ok, files = pcall(listfiles, ConfigsFolder)
+    if not ok or type(files) ~= "table" then return names end
+    for _, file in ipairs(files) do
+        local name = tostring(file):match("([^/\\]+)%.json$")
+        if name then table.insert(names, name) end
+    end
+    table.sort(names, function(a, b) return a:lower() < b:lower() end)
+    return names
+end
+
+local function BuildConfigSettings()
+    for _, child in ipairs(SettingsScroll:GetChildren()) do
+        if child:IsA("GuiObject") then child:Destroy() end
+    end
+    local y = 0
+    local heading = Instance.new("TextLabel")
+    heading.BackgroundTransparency = 1
+    heading.Position = UDim2.new(0, 7, 0, y)
+    heading.Size = UDim2.new(1, -14, 0, 25)
+    heading.Font = Enum.Font.GothamBold
+    heading.Text = "CONFIG MANAGER"
+    heading.TextColor3 = Color3.fromRGB(210, 190, 255)
+    heading.TextSize = 13
+    heading.TextXAlignment = Enum.TextXAlignment.Left
+    heading.Parent = SettingsScroll
+    y += 31
+
+    local nameLabel = Instance.new("TextLabel")
+    nameLabel.BackgroundTransparency = 1
+    nameLabel.Position = UDim2.new(0, 7, 0, y)
+    nameLabel.Size = UDim2.new(1, -14, 0, 18)
+    nameLabel.Font = Enum.Font.Gotham
+    nameLabel.Text = "НАЗВАНИЕ КОНФИГА"
+    nameLabel.TextColor3 = Color3.fromRGB(170, 170, 180)
+    nameLabel.TextSize = 10
+    nameLabel.TextXAlignment = Enum.TextXAlignment.Left
+    nameLabel.Parent = SettingsScroll
+    y += 21
+
+    ConfigNameInput = Instance.new("TextBox")
+    ConfigNameInput.Position = UDim2.new(0, 6, 0, y)
+    ConfigNameInput.Size = UDim2.new(1, -12, 0, 34)
+    ConfigNameInput.BackgroundColor3 = Color3.fromRGB(35, 35, 40)
+    ConfigNameInput.BorderSizePixel = 0
+    ConfigNameInput.Font = Enum.Font.Gotham
+    ConfigNameInput.PlaceholderText = "Например: Main"
+    ConfigNameInput.Text = ""
+    ConfigNameInput.TextColor3 = Color3.fromRGB(245, 245, 250)
+    ConfigNameInput.PlaceholderColor3 = Color3.fromRGB(125, 125, 135)
+    ConfigNameInput.TextSize = 11
+    ConfigNameInput.ClearTextOnFocus = false
+    ConfigNameInput.Parent = SettingsScroll
+    local inputCorner = Instance.new("UICorner")
+    inputCorner.CornerRadius = UDim.new(0, 8)
+    inputCorner.Parent = ConfigNameInput
+    local inputStroke = Instance.new("UIStroke")
+    inputStroke.Color = Color3.fromRGB(90, 70, 120)
+    inputStroke.Transparency = 0.45
+    inputStroke.Parent = ConfigNameInput
+    y += 42
+
+    ConfigStatusLabel = Instance.new("TextLabel")
+    ConfigStatusLabel.BackgroundTransparency = 1
+    ConfigStatusLabel.Position = UDim2.new(0, 7, 0, y)
+    ConfigStatusLabel.Size = UDim2.new(1, -14, 0, 24)
+    ConfigStatusLabel.Font = Enum.Font.Gotham
+    ConfigStatusLabel.Text = CanUseFileSystem() and "Готово к работе" or "Файловая система недоступна"
+    ConfigStatusLabel.TextColor3 = CanUseFileSystem() and Color3.fromRGB(145, 205, 160) or Color3.fromRGB(240, 135, 135)
+    ConfigStatusLabel.TextSize = 10
+    ConfigStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
+    ConfigStatusLabel.Parent = SettingsScroll
+    y += 28
+
+    local createButton = ConfigButton("＋  СОЗДАТЬ КОНФИГ", y, SettingsScroll)
+    y += 41
+
+    local dropdownButton = ConfigButton("ВЫБРАТЬ КОНФИГ   ▾", y, SettingsScroll)
+    y += 40
+
+    ConfigSelectedLabel = Instance.new("TextLabel")
+    ConfigSelectedLabel.BackgroundTransparency = 1
+    ConfigSelectedLabel.Position = UDim2.new(0, 8, 0, y)
+    ConfigSelectedLabel.Size = UDim2.new(1, -16, 0, 20)
+    ConfigSelectedLabel.Font = Enum.Font.Gotham
+    ConfigSelectedLabel.Text = "Выбран: " .. (SelectedConfig ~= "" and SelectedConfig or "не выбран")
+    ConfigSelectedLabel.TextColor3 = Color3.fromRGB(185, 185, 195)
+    ConfigSelectedLabel.TextSize = 10
+    ConfigSelectedLabel.TextXAlignment = Enum.TextXAlignment.Left
+    ConfigSelectedLabel.Parent = SettingsScroll
+    y += 24
+
+    ConfigDropdownFrame = Instance.new("Frame")
+    ConfigDropdownFrame.Position = UDim2.new(0, 6, 0, y)
+    ConfigDropdownFrame.Size = UDim2.new(1, -12, 0, 0)
+    ConfigDropdownFrame.BackgroundColor3 = Color3.fromRGB(31, 31, 36)
+    ConfigDropdownFrame.BorderSizePixel = 0
+    ConfigDropdownFrame.ClipsDescendants = true
+    ConfigDropdownFrame.Visible = false
+    ConfigDropdownFrame.Parent = SettingsScroll
+    local ddCorner = Instance.new("UICorner")
+    ddCorner.CornerRadius = UDim.new(0, 8)
+    ddCorner.Parent = ConfigDropdownFrame
+    local ddLayout = Instance.new("UIListLayout")
+    ddLayout.Padding = UDim.new(0, 4)
+    ddLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    ddLayout.Parent = ConfigDropdownFrame
+    local ddPadding = Instance.new("UIPadding")
+    ddPadding.PaddingTop = UDim.new(0, 5)
+    ddPadding.PaddingBottom = UDim.new(0, 5)
+    ddPadding.PaddingLeft = UDim.new(0, 5)
+    ddPadding.PaddingRight = UDim.new(0, 5)
+    ddPadding.Parent = ConfigDropdownFrame
+    y += 2
+
+    local loadButton
+    local function setDropdownExpanded(expanded, height)
+        if expanded then
+            ConfigDropdownFrame.Visible = true
+            ConfigTween(ConfigDropdownFrame, 0.18, {Size = UDim2.new(1, -12, 0, height)})
+        else
+            ConfigTween(ConfigDropdownFrame, 0.16, {Size = UDim2.new(1, -12, 0, 0)})
+            task.delay(0.17, function()
+                if ConfigDropdownFrame and ConfigDropdownFrame.Parent then ConfigDropdownFrame.Visible = false end
+            end)
+        end
+        local extra = expanded and height or 0
+        if loadButton then
+            ConfigTween(loadButton, 0.18, {Position = UDim2.new(0, 6, 0, y + extra + 2)})
+        end
+        SettingsScroll.CanvasSize = UDim2.new(0, 0, 0, y + extra + 48)
+    end
+
+    local function refreshConfigDropdown()
+        for _, child in ipairs(ConfigDropdownFrame:GetChildren()) do
+            if child:IsA("TextButton") then child:Destroy() end
+        end
+        local names = GetConfigNames()
+        if #names == 0 then
+            local empty = Instance.new("TextLabel")
+            empty.Size = UDim2.new(1, 0, 0, 28)
+            empty.BackgroundTransparency = 1
+            empty.Font = Enum.Font.Gotham
+            empty.Text = "Нет сохранённых конфигов"
+            empty.TextColor3 = Color3.fromRGB(145, 145, 155)
+            empty.TextSize = 10
+            empty.Parent = ConfigDropdownFrame
+        else
+            for index, configName in ipairs(names) do
+                local option = Instance.new("TextButton")
+                option.LayoutOrder = index
+                option.Size = UDim2.new(1, 0, 0, 28)
+                option.BackgroundColor3 = Color3.fromRGB(45, 40, 54)
+                option.BorderSizePixel = 0
+                option.Font = Enum.Font.Gotham
+                option.Text = configName
+                option.TextColor3 = Color3.fromRGB(235, 230, 245)
+                option.TextSize = 10
+                option.AutoButtonColor = false
+                option.Parent = ConfigDropdownFrame
+                local c = Instance.new("UICorner")
+                c.CornerRadius = UDim.new(0, 6)
+                c.Parent = option
+                Connect(option.MouseEnter, function() ConfigTween(option, 0.1, {BackgroundColor3 = Color3.fromRGB(75, 55, 100)}) end)
+                Connect(option.MouseLeave, function() ConfigTween(option, 0.1, {BackgroundColor3 = Color3.fromRGB(45, 40, 54)}) end)
+                Connect(option.MouseButton1Click, function()
+                    SelectedConfig = configName
+                    ConfigSelectedLabel.Text = "Выбран: " .. SelectedConfig
+                    ConfigDropdownOpen = false
+                    setDropdownExpanded(false, 0)
+                end)
+            end
+        end
+        local count = math.max(1, #names)
+        local height = math.min(150, count * 32 + 10)
+        if #names == 0 then height = 38 end
+        setDropdownExpanded(true, height)
+        ConfigDropdownOpen = true
+    end
+
+    Connect(dropdownButton.MouseButton1Click, function()
+        if ConfigDropdownOpen then
+            ConfigDropdownOpen = false
+            setDropdownExpanded(false, 0)
+        else
+            refreshConfigDropdown()
+        end
+    end)
+
+    Connect(createButton.MouseButton1Click, function()
+        local configName = SafeConfigName(ConfigNameInput.Text)
+        if configName == "" then
+            ConfigStatusLabel.Text = "Введи название конфига"
+            ConfigStatusLabel.TextColor3 = Color3.fromRGB(245, 155, 135)
+            return
+        end
+        if not EnsureConfigsFolder() then
+            ConfigStatusLabel.Text = "Не удалось открыть файловую систему"
+            ConfigStatusLabel.TextColor3 = Color3.fromRGB(245, 135, 135)
+            return
+        end
+        local ok = pcall(function()
+            writefile(ConfigsFolder .. "/" .. configName .. ".json", HttpService:JSONEncode(Settings))
+        end)
+        if ok then
+            SelectedConfig = configName
+            ConfigSelectedLabel.Text = "Выбран: " .. SelectedConfig
+            ConfigStatusLabel.Text = "Конфиг «" .. configName .. "» создан"
+            ConfigStatusLabel.TextColor3 = Color3.fromRGB(145, 220, 165)
+            ConfigTween(createButton, 0.12, {BackgroundColor3 = Color3.fromRGB(43, 75, 53)})
+            task.delay(0.25, function()
+                if createButton and createButton.Parent then ConfigTween(createButton, 0.14, {BackgroundColor3 = Color3.fromRGB(43, 36, 58)}) end
+            end)
+        else
+            ConfigStatusLabel.Text = "Ошибка сохранения конфига"
+            ConfigStatusLabel.TextColor3 = Color3.fromRGB(245, 135, 135)
+        end
+    end)
+
+    loadButton = ConfigButton("ЗАГРУЗИТЬ КОНФИГ", y, SettingsScroll)
+    y += 41
+    Connect(loadButton.MouseButton1Click, function()
+        if SelectedConfig == "" then
+            ConfigStatusLabel.Text = "Сначала выбери конфиг"
+            ConfigStatusLabel.TextColor3 = Color3.fromRGB(245, 155, 135)
+            return
+        end
+        if not EnsureConfigsFolder() or type(readfile) ~= "function" or type(isfile) ~= "function" then
+            ConfigStatusLabel.Text = "Чтение файлов недоступно"
+            ConfigStatusLabel.TextColor3 = Color3.fromRGB(245, 135, 135)
+            return
+        end
+        local path = ConfigsFolder .. "/" .. SelectedConfig .. ".json"
+        local ok, data = pcall(function()
+            if not isfile(path) then error("missing") end
+            return HttpService:JSONDecode(readfile(path))
+        end)
+        if not ok or type(data) ~= "table" then
+            ConfigStatusLabel.Text = "Не удалось загрузить конфиг"
+            ConfigStatusLabel.TextColor3 = Color3.fromRGB(245, 135, 135)
+            return
+        end
+        for key, value in pairs(data) do
+            if Settings[key] ~= nil and type(value) == type(Settings[key]) then Settings[key] = value end
+        end
+        Settings.ShowBox = false
+        Settings.Show3DBox = false
+        if data.ShowDisplayName == nil and data.ShowName ~= nil then
+            Settings.ShowDisplayName = data.ShowName
+        end
+
+        if data.IgnoreTeam ~= nil then
+            if data.AimIgnoreTeam == nil then Settings.AimIgnoreTeam = data.IgnoreTeam end
+            if data.VisualsIgnoreTeam == nil then Settings.VisualsIgnoreTeam = data.IgnoreTeam end
+        end
+        UpdateFOV()
+        if CurrentTab ~= "CONFIG" then RebuildSettings() end
+        UpdateMainToggle()
+        ConfigStatusLabel.Text = "Конфиг «" .. SelectedConfig .. "» загружен"
+        ConfigStatusLabel.TextColor3 = Color3.fromRGB(145, 220, 165)
+        ConfigTween(loadButton, 0.12, {BackgroundColor3 = Color3.fromRGB(43, 75, 53)})
+        task.delay(0.25, function()
+            if loadButton and loadButton.Parent then ConfigTween(loadButton, 0.14, {BackgroundColor3 = Color3.fromRGB(43, 36, 58)}) end
+        end)
+    end)
+
+    SettingsScroll.CanvasSize = UDim2.new(0, 0, 0, y + 45)
+end
+
+local function RebuildSettings()
+    if CurrentTab == "AIM" then
+        BuildAimSettings()
+    elseif CurrentTab == "VISUALS" then
+        BuildVisualsSettings()
+    else
+        BuildConfigSettings()
+    end
+
+    SettingsScroll.CanvasPosition = Vector2.zero
+end
+
+local SettingsPanelTween
+local function SetSettingsOpen(open)
+    SettingsOpen = open
+
+    if SettingsPanelTween then
+        pcall(function() SettingsPanelTween:Cancel() end)
+        SettingsPanelTween = nil
+    end
+
+    if open then
+        RebuildSettings()
+        SettingsPanel.Visible = true
+    end
+
+    local targetHeight = open and GetSettingsHeight() or 0
+    SettingsPanelTween = TweenService:Create(
+        SettingsPanel,
+        TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+        {Size = UDim2.new(1, 0, 0, targetHeight)}
+    )
+    SettingsPanelTween:Play()
+
+    if not open then
+        local thisTween = SettingsPanelTween
+        thisTween.Completed:Connect(function()
+            if SettingsPanelTween == thisTween and not SettingsOpen then
+                SettingsPanel.Visible = false
+            end
+        end)
+    end
+end
+
+local TabContentTween
+local function SetCurrentTab(tab)
+    CurrentTab = tab
+
+    if tab == "AIM" then
+        TabSelector.Text = "AIM"
+    elseif tab == "VISUALS" then
+        TabSelector.Text = "VISUALS"
+    else
+        TabSelector.Text = "CONFIG"
+    end
+
+    if SettingsOpen then
+        if TabContentTween then pcall(function() TabContentTween:Cancel() end) end
+        TabContentTween = TweenService:Create(
+            SettingsScroll,
+            TweenInfo.new(0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+            {CanvasPosition = Vector2.new(0, 0)}
+        )
+        RebuildSettings()
+        SettingsScroll.Position = UDim2.new(0, 0, 0, 5)
+        TweenService:Create(SettingsScroll, TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+            Position = UDim2.new(0, 0, 0, 0)
+        }):Play()
+    end
+end
+
+
+local RuntimeAlive = true
+local LastFrameTime = os.clock()
+local PingValue = nil
+
+local function UpdateMainToggle()
+    local enabled = CurrentTab == "AIM" and AimEnabled or CurrentTab == "VISUALS" and VisualsEnabled
+    if CurrentTab == "CONFIG" then
+        MainToggle.Visible = false
+        return
+    end
+    MainToggle.Visible = true
+    MainToggle.Active = true
+    MainToggle.Text = enabled and "ON" or "OFF"
+    MainToggle.TextColor3 = enabled and Color3.fromRGB(120, 235, 155) or Color3.fromRGB(235, 235, 235)
+    MainToggle.BackgroundColor3 = enabled and Color3.fromRGB(42, 65, 48) or Color3.fromRGB(35, 35, 35)
+end
+
+local function SetAimEnabled(value)
+    AimEnabled = value and true or false
+    if not AimEnabled then
+        LockedTarget = nil
+    end
+    UpdateFOV()
+    UpdateMainToggle()
+end
+
+local function SetVisualsEnabled(value)
+    VisualsEnabled = value and true or false
+    if not VisualsEnabled then
+        ClearAllVisuals()
+    end
+    UpdateMainToggle()
+end
+
+Connect(TabSelector.MouseButton1Click, function()
+    TabDrop.Visible = not TabDrop.Visible
+    DropdownOpen = TabDrop.Visible
+end)
+
+Connect(AimOption.MouseButton1Click, function()
+    TabDrop.Visible = false
+    DropdownOpen = false
+    SetCurrentTab("AIM")
+    UpdateMainToggle()
+end)
+
+Connect(VisualsOption.MouseButton1Click, function()
+    TabDrop.Visible = false
+    DropdownOpen = false
+    SetCurrentTab("VISUALS")
+    UpdateMainToggle()
+end)
+
+Connect(ConfigOption.MouseButton1Click, function()
+    TabDrop.Visible = false
+    DropdownOpen = false
+    SetCurrentTab("CONFIG")
+    UpdateMainToggle()
+end)
+
+Connect(MainToggle.MouseButton1Click, function()
+    if CurrentTab == "CONFIG" then return end
+    if CurrentTab == "AIM" then
+        SetAimEnabled(not AimEnabled)
+    else
+        SetVisualsEnabled(not VisualsEnabled)
+    end
+end)
+
+Connect(Gear.MouseButton1Click, function()
+    SetSettingsOpen(not SettingsOpen)
+end)
+
+Connect(LockButton.MouseButton1Click, function()
+    MenuPositionLocked = not MenuPositionLocked
+    DraggingMenu = false
+    RefreshLockButton()
+end)
+
+Connect(Main.InputBegan, function(input)
+    if MenuPositionLocked then return end
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        local point = input.Position
+        local lockPos, lockSize = LockButton.AbsolutePosition, LockButton.AbsoluteSize
+        if point.X >= lockPos.X and point.X <= lockPos.X + lockSize.X and point.Y >= lockPos.Y and point.Y <= lockPos.Y + lockSize.Y then
+            return
+        end
+        local gearPos, gearSize = Gear.AbsolutePosition, Gear.AbsoluteSize
+        if point.X >= gearPos.X and point.X <= gearPos.X + gearSize.X and point.Y >= gearPos.Y and point.Y <= gearPos.Y + gearSize.Y then
+            return
+        end
+        DraggingMenu = true
+        DragStart = input.Position
+        MainStartPosition = Main.Position
+    end
+end)
+
+Connect(UserInputService.InputChanged, function(input)
+    if not DraggingMenu or MenuPositionLocked then return end
+    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+        local delta = input.Position - DragStart
+        Main.Position = UDim2.new(MainStartPosition.X.Scale, MainStartPosition.X.Offset + delta.X, MainStartPosition.Y.Scale, MainStartPosition.Y.Offset + delta.Y)
+    end
+end)
+
+Connect(UserInputService.InputEnded, function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        DraggingMenu = false
+    end
+end)
+
+Connect(UserInputService.InputBegan, function(input, processed)
+    if processed then
+        return
+    end
+    if input.UserInputType == Enum.UserInputType.MouseButton1 and DropdownOpen then
+        local mousePosition = UserInputService:GetMouseLocation()
+        local topLeft = TabDrop.AbsolutePosition
+        local bottomRight = topLeft + TabDrop.AbsoluteSize
+        if mousePosition.X < topLeft.X or mousePosition.X > bottomRight.X
+            or mousePosition.Y < topLeft.Y or mousePosition.Y > bottomRight.Y then
+            TabDrop.Visible = false
+            DropdownOpen = false
+        end
+    end
+end)
+
+Connect(RunService.RenderStepped, function(deltaTime)
+    if not RuntimeAlive then
+        return
+    end
+
+    Camera = workspace.CurrentCamera or Camera
+    if Camera then
+        Camera.FieldOfView = Settings.CameraFOV
+        UpdateFOV()
+    end
+
+    FPSFrames += 1
+    local now = os.clock()
+    if now - FPSTimer >= 1 then
+        CurrentFPS = math.floor(FPSFrames / math.max(now - FPSTimer, 0.001) + 0.5)
+        FPSFrames = 0
+        FPSTimer = now
+    end
+
+    if now - LastStatusUpdate >= 1 then
+        LastStatusUpdate = now
+        local pingText = "--"
+        pcall(function()
+            local stats = game:GetService("Stats")
+            local network = stats.Network
+            local serverStats = network.ServerStatsItem
+            local pingItem = serverStats:FindFirstChild("Data Ping")
+            if pingItem then
+                PingValue = math.floor(pingItem:GetValue() + 0.5)
+            end
+        end)
+        if PingValue then
+            pingText = tostring(PingValue)
+        end
+        Status.Text = "Ping: " .. pingText .. " ms  FPS: " .. tostring(CurrentFPS)
+    end
+
+    if AimEnabled and Camera then
+        local target = GetClosestTarget()
+        if target and BasicTargetValid(target) then
+            local part = GetAimPart(target.Character)
+            if part then
+                local targetCFrame = CFrame.lookAt(Camera.CFrame.Position, part.Position)
+                local alpha = math.clamp((Settings.AimStrength / 100) * 0.35, 0.01, 1)
+                Camera.CFrame = Camera.CFrame:Lerp(targetCFrame, alpha)
+                LockedTarget = target
+            end
+        else
+            LockedTarget = nil
+        end
+    end
+
+    if VisualsEnabled then
+        LastVisualUpdate = now
+        for _, player in ipairs(Players:GetPlayers()) do
+            if player ~= LocalPlayer then
+                local object = VisualObjects[player]
+                if not object then
+                    object = CreateVisual(player)
+                end
+                if object then
+                    UpdateVisual(object)
+                end
+                if Settings.Show360Alert then
+                    local alert = AlertObjects[player]
+                    if not alert then
+                        alert = CreateAlert(player)
+                    end
+                    if alert then
+                        UpdateAlert(player, alert)
+                    end
+                else
+                    DestroyAlert(player)
+                end
+            end
+        end
+    end
+end)
+
+Connect(Players.PlayerRemoving, function(player)
+    ClearVisual(player)
+end)
+
+Connect(LocalPlayer.CharacterAdded, function()
+    task.defer(function()
+        Camera = workspace.CurrentCamera or Camera
+        if Camera then
+            Camera.FieldOfView = Settings.CameraFOV
+        end
+        UpdateFOV()
+    end)
+end)
+
+Connect(workspace:GetPropertyChangedSignal("CurrentCamera"), function()
+    Camera = workspace.CurrentCamera or Camera
+    if Camera then
+        Camera.FieldOfView = Settings.CameraFOV
+    end
+    UpdateFOV()
+end)
+
+G.ZenleScriptCleanup = function()
+    RuntimeAlive = false
+    AimEnabled = false
+    VisualsEnabled = false
+    pcall(ClearAllVisuals)
+    for _, connection in ipairs(Connections) do
+        pcall(function()
+            connection:Disconnect()
+        end)
+    end
+    table.clear(Connections)
+    pcall(function()
+        FOVGui:Destroy()
+    end)
+    pcall(function()
+        ScreenGui:Destroy()
+    end)
+end
+
+RebuildSettings()
+UpdateFOV()
+UpdateMainToggle()
+Main.BackgroundTransparency = 0
