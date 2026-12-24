@@ -106,7 +106,7 @@ local LOCALE = {
 		predict = "Предсказание",
 		wh_enabled = "ESP включён",
 		wh_theme = "Цвета темы ESP",
-		wh_sky = "Цвет неба под тему",
+		wh_sky = "Атмосфера",
 		wh_allies = "Игнор союзников",
 		wh_boxes = "Боксы",
 		wh_outline = "Контур",
@@ -195,7 +195,7 @@ local LOCALE = {
 		predict = "Prediction",
 		wh_enabled = "ESP Master",
 		wh_theme = "ESP Theme Colors",
-		wh_sky = "Sky Theme Color",
+		wh_sky = "Atmosphere",
 		wh_allies = "Ignore Allies",
 		wh_boxes = "Boxes",
 		wh_outline = "Outline",
@@ -880,6 +880,9 @@ local TAB_GAP = 19 -- ~0.5 см от левого края меню
 local TAB_ORB_SIZE = 34
 local TAB_EXPANDED_W = 132
 local TAB_STEP_Y = 44
+local TAB_BG_COLOR = Color3.fromRGB(16, 13, 23) -- тёмный фон вкладок
+local TAB_PILL_COLOR = Color3.fromRGB(94, 44, 165) -- фиолетовый фон
+local TAB_DOT_COLOR = Color3.fromRGB(42, 17, 75) -- тёмно-фиолетовый кружок
 local TAB_DEFS = {
 	{ id = "Combat", key = "tab_combat" },
 	{ id = "Aimbot", key = "tab_aim" },
@@ -900,11 +903,21 @@ local tab_morph_pill = Instance.new("Frame")
 tab_morph_pill.AnchorPoint = Vector2.new(1, 0.5)
 tab_morph_pill.Size = UDim2.fromOffset(TAB_EXPANDED_W, TAB_ORB_SIZE)
 tab_morph_pill.Position = UDim2.new(1, 0, 0, TAB_ORB_SIZE * 0.5)
-tab_morph_pill.BackgroundColor3 = Color3.fromRGB(218, 168, 62)
+tab_morph_pill.BackgroundColor3 = TAB_PILL_COLOR
 tab_morph_pill.BorderSizePixel = 0
 tab_morph_pill.ZIndex = 33
 tab_morph_pill.Parent = tab_bar
 local tab_morph_corner = Instance.new("UICorner"); tab_morph_corner.CornerRadius = UDim.new(0, 17); tab_morph_corner.Parent = tab_morph_pill
+
+local tab_morph_dot = Instance.new("Frame")
+tab_morph_dot.AnchorPoint = Vector2.new(1, 0.5)
+tab_morph_dot.Size = UDim2.fromOffset(TAB_EXPANDED_W - 4, TAB_ORB_SIZE - 4)
+tab_morph_dot.Position = UDim2.new(1, -2, 0.5, 0)
+tab_morph_dot.BackgroundColor3 = TAB_DOT_COLOR
+tab_morph_dot.BorderSizePixel = 0
+tab_morph_dot.ZIndex = 34
+tab_morph_dot.Parent = tab_morph_pill
+local tab_morph_dot_corner = Instance.new("UICorner"); tab_morph_dot_corner.CornerRadius = UDim.new(0, 15); tab_morph_dot_corner.Parent = tab_morph_dot
 
 local pages, tab_btns, tab_order, tab_labels = {}, {}, {}, {}
 local page_panels, row_frames, alt_panels, dim_labels, all_text_labels, section_headers = {}, {}, {}, {}, {}, {}
@@ -931,15 +944,17 @@ local function apply_tab_pill_state(idx, instant)
 		if btn and lbl then
 			local btn_size = active and UDim2.fromOffset(TAB_EXPANDED_W, TAB_ORB_SIZE) or UDim2.fromOffset(TAB_ORB_SIZE, TAB_ORB_SIZE)
 			local btn_pos = UDim2.new(1, 0, 0, (i - 1) * TAB_STEP_Y + TAB_ORB_SIZE * 0.5)
+			local btn_col = active and TAB_DOT_COLOR or TAB_BG_COLOR
 			if instant then
 				btn.Size = btn_size
 				btn.Position = btn_pos
+				btn.BackgroundColor3 = btn_col
 				lbl.TextTransparency = active and 0 or 1
 			else
-				TweenService:Create(btn, TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Size = btn_size, Position = btn_pos }):Play()
+				TweenService:Create(btn, TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Size = btn_size, Position = btn_pos, BackgroundColor3 = btn_col }):Play()
 				TweenService:Create(lbl, TweenInfo.new(active and 0.22 or 0.10, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { TextTransparency = active and 0 or 1 }):Play()
 			end
-			lbl.TextColor3 = active and Color3.fromRGB(10, 10, 13) or t.text
+			lbl.TextColor3 = active and Color3.fromRGB(255, 255, 255) or t.text
 		end
 	end
 	if instant then
@@ -947,7 +962,10 @@ local function apply_tab_pill_state(idx, instant)
 		tab_morph_pill.Size = UDim2.fromOffset(TAB_EXPANDED_W, TAB_ORB_SIZE)
 		tab_morph_pill.Rotation = 0
 		tab_morph_corner.CornerRadius = UDim.new(0, 17)
-		tab_morph_pill.BackgroundColor3 = t.accent
+		tab_morph_pill.BackgroundColor3 = TAB_PILL_COLOR
+		tab_morph_dot.Size = UDim2.fromOffset(TAB_EXPANDED_W - 4, TAB_ORB_SIZE - 4)
+		tab_morph_dot_corner.CornerRadius = UDim.new(0, 15)
+		tab_morph_dot.BackgroundColor3 = TAB_DOT_COLOR
 	end
 end
 
@@ -956,7 +974,6 @@ local function morph_and_roll_tab(idx, instant)
 	STATE.active_tab_idx = idx
 	STATE.tab_anim_token += 1
 	local token = STATE.tab_anim_token
-	local t = THEMES[CFG.theme] or THEMES.Obsidian
 	local target_y = (idx - 1) * TAB_STEP_Y + TAB_ORB_SIZE * 0.5
 	if instant or prev_idx == idx then
 		apply_tab_pill_state(idx, true)
@@ -971,9 +988,11 @@ local function morph_and_roll_tab(idx, instant)
 			TweenService:Create(lbl, TweenInfo.new(0.09, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { TextTransparency = 1 }):Play()
 		end
 	end
-	local to_ball = TweenService:Create(tab_morph_pill, TweenInfo.new(0.13, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(TAB_ORB_SIZE, TAB_ORB_SIZE), BackgroundColor3 = t.neon })
+	local to_ball = TweenService:Create(tab_morph_pill, TweenInfo.new(0.13, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(TAB_ORB_SIZE, TAB_ORB_SIZE), BackgroundColor3 = TAB_PILL_COLOR })
 	local to_round = TweenService:Create(tab_morph_corner, TweenInfo.new(0.13, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { CornerRadius = UDim.new(1, 0) })
-	to_ball:Play(); to_round:Play()
+	local dot_ball = TweenService:Create(tab_morph_dot, TweenInfo.new(0.13, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(TAB_ORB_SIZE - 4, TAB_ORB_SIZE - 4), BackgroundColor3 = TAB_DOT_COLOR })
+	local dot_round = TweenService:Create(tab_morph_dot_corner, TweenInfo.new(0.13, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { CornerRadius = UDim.new(1, 0) })
+	to_ball:Play(); to_round:Play(); dot_ball:Play(); dot_round:Play()
 	to_ball.Completed:Connect(function()
 		if STATE.tab_anim_token ~= token then return end
 		local roll_tw = TweenService:Create(tab_morph_pill, TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut), { Position = UDim2.new(1, 0, 0, target_y), Rotation = tab_morph_pill.Rotation + roll_deg })
@@ -981,9 +1000,11 @@ local function morph_and_roll_tab(idx, instant)
 		roll_tw.Completed:Connect(function()
 			if STATE.tab_anim_token ~= token then return end
 			tab_morph_pill.Rotation = 0
-			local expand_tw = TweenService:Create(tab_morph_pill, TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(TAB_EXPANDED_W, TAB_ORB_SIZE), BackgroundColor3 = t.accent })
+			local expand_tw = TweenService:Create(tab_morph_pill, TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(TAB_EXPANDED_W, TAB_ORB_SIZE), BackgroundColor3 = TAB_PILL_COLOR })
 			local expand_corner = TweenService:Create(tab_morph_corner, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { CornerRadius = UDim.new(0, 17) })
-			expand_tw:Play(); expand_corner:Play()
+			local dot_expand = TweenService:Create(tab_morph_dot, TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(TAB_EXPANDED_W - 4, TAB_ORB_SIZE - 4), BackgroundColor3 = TAB_DOT_COLOR })
+			local dot_corner = TweenService:Create(tab_morph_dot_corner, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { CornerRadius = UDim.new(0, 15) })
+			expand_tw:Play(); expand_corner:Play(); dot_expand:Play(); dot_corner:Play()
 			apply_tab_pill_state(idx, false)
 		end)
 	end)
@@ -995,8 +1016,8 @@ local function make_page(def, idx)
 	btn.AnchorPoint = Vector2.new(1, 0.5)
 	btn.Size = (idx == 1) and UDim2.fromOffset(TAB_EXPANDED_W, TAB_ORB_SIZE) or UDim2.fromOffset(TAB_ORB_SIZE, TAB_ORB_SIZE)
 	btn.Position = UDim2.new(1, 0, 0, (idx - 1) * TAB_STEP_Y + TAB_ORB_SIZE * 0.5)
-	btn.BackgroundColor3 = Color3.fromRGB(15, 15, 19)
-	btn.BackgroundTransparency = 0.15
+	btn.BackgroundColor3 = (idx == 1) and TAB_DOT_COLOR or TAB_BG_COLOR
+	btn.BackgroundTransparency = 0.05
 	btn.BorderSizePixel = 0
 	btn.Text = ""
 	btn.AutoButtonColor = false
@@ -1009,7 +1030,7 @@ local function make_page(def, idx)
 	lbl.Position = UDim2.fromOffset(12, 0)
 	lbl.BackgroundTransparency = 1
 	lbl.Text = L(def.key)
-	lbl.TextColor3 = Color3.fromRGB(10, 10, 13)
+	lbl.TextColor3 = Color3.fromRGB(255, 255, 255)
 	lbl.TextTransparency = (idx == 1) and 0 or 1
 	lbl.TextXAlignment = Enum.TextXAlignment.Left
 	lbl.TextTruncate = Enum.TextTruncate.AtEnd
@@ -1497,14 +1518,15 @@ table.insert(STATE.theme_callbacks, function(t)
 	xh_menu.BackgroundColor3 = t.bg; xh_menu_stroke.Color = t.neon; xh_menu_title.TextColor3 = t.text
 	hdr.BackgroundColor3 = t.hdr; hdr_stroke.Color = t.accent_dim; min_btn.BackgroundColor3 = t.panel_alt; min_btn.TextColor3 = t.text; title.TextColor3 = t.text
 	island.BackgroundColor3 = t.bg_deep; island_lbl.TextColor3 = t.text; island_stroke.Color = t.accent
-	tab_morph_pill.BackgroundColor3 = t.accent
+	tab_morph_pill.BackgroundColor3 = TAB_PILL_COLOR
+	tab_morph_dot.BackgroundColor3 = TAB_DOT_COLOR
 	for i, def in ipairs(TAB_DEFS) do
 		local id = def.id
 		local active = (i == STATE.active_tab_idx)
 		local btn = tab_btns[id]
 		local lbl = tab_labels[id]
-		if btn then btn.BackgroundColor3 = active and t.accent or t.row end
-		if lbl then lbl.TextColor3 = active and Color3.fromRGB(10, 10, 13) or t.text end
+		if btn then btn.BackgroundColor3 = active and TAB_DOT_COLOR or TAB_BG_COLOR end
+		if lbl then lbl.TextColor3 = active and Color3.fromRGB(255, 255, 255) or t.text end
 	end
 	fov_stroke.Color = t.fov; marker.BackgroundColor3 = t.neon; marker_stroke.Color = t.accent; marker_txt.TextColor3 = t.neon
 	for _, bar in ipairs(neon_bars) do bar.BackgroundColor3 = t.neon end
