@@ -1,4 +1,3 @@
--- language: Luau, file: zenle_suite.lua, target: Roblox mobile & PC executor
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
@@ -65,7 +64,7 @@ local LOCALE = {
 		kb_hud_title = "КЕЙБИНДЫ",
 		kb_listening = "...",
 		kb_none = "NONE",
-		kb_clear = "×",
+		kb_clear = "x",
 		kb_state_on = "ON",
 		kb_state_off = "OFF",
 		kb_empty = "Нет включённых функций",
@@ -170,7 +169,7 @@ local LOCALE = {
 		kb_hud_title = "KEYBINDS",
 		kb_listening = "...",
 		kb_none = "NONE",
-		kb_clear = "×",
+		kb_clear = "x",
 		kb_state_on = "ON",
 		kb_state_off = "OFF",
 		kb_empty = "No active toggles",
@@ -322,6 +321,49 @@ for k, v in pairs(CFG) do
 	DEFAULT_CFG[k] = v
 end
 
+local STATE = {
+	menu_open = false, confirm_open = false, lang_open = false, xh_picker_open = false,
+	cfg_dd_open = false, auto_dd_open = false,
+	active_tab_idx = 1, tab_anim_token = 0,
+	active_cfg = "Default", selected_cfg = "Default",
+	armed_at = nil, last_shot = 0, picking_tap = false,
+	touch_id_counter = 9000, active_touch_id = nil,
+	holding_touch = false, holding_mouse = false, hold_x = nil, hold_y = nil,
+	last_input_mode = "Auto", avatars = {}, my_avatar = "",
+	sync_callbacks = {}, theme_callbacks = {}, lang_callbacks = {},
+	xh_angle = 0, last_scrub_ms = 0, orig_lighting = nil, sky_cc = nil,
+	close_anim_token = 0, unloaded = false, queued_teleport = false,
+	refresh_cfg_dd = nil,
+	listening_key = nil,
+	kb_hud_collapsed = false,
+	kb_hud_pos = nil,
+	kb_hud_size = UDim2.fromOffset(216, 178),
+	menu_custom_size = nil,
+	menu_custom_offset = nil,
+	refresh_keybinds_ui = nil,
+	sync_layout_modes = nil,
+}
+
+local marker_txt = nil
+
+local function is_pc_control_mode()
+	if UserInputService.TouchEnabled and not UserInputService.MouseEnabled then return false end
+	if UserInputService.MouseEnabled and not UserInputService.TouchEnabled then return true end
+	if STATE.last_input_mode == "Mouse" or STATE.last_input_mode == "Keyboard" then return true end
+	if STATE.last_input_mode == "Touch" then return false end
+	return UserInputService.MouseEnabled == true
+end
+
+local function release_fire()
+	if STATE.holding_mouse then
+		if typeof(mouse1release) == "function" then pcall(mouse1release)
+		elseif VIM then pcall(function() VIM:SendMouseButtonEvent(STATE.hold_x or 0, STATE.hold_y or 0, 0, false, game, 1) end) end
+	end
+	if VIM and STATE.holding_touch and STATE.active_touch_id then pcall(function() VIM:SendTouchEvent(STATE.active_touch_id, Enum.UserInputState.End.Value, STATE.hold_x or CFG.tb_fire_x, STATE.hold_y or CFG.tb_fire_y) end) end
+	STATE.holding_touch, STATE.holding_mouse, STATE.active_touch_id, STATE.hold_x, STATE.hold_y = false, false, nil, nil, nil
+	if marker_txt then marker_txt.Text = is_pc_control_mode() and "LMB" or "FIRE" end
+end
+
 local TOGGLE_GROUPS = {
 	{
 		group_key = "tab_combat",
@@ -427,29 +469,6 @@ local CFG_KEYS = {
 	"xh_style_idx", "xh_size", "xh_spin", "xh_use_theme",
 }
 
-local STATE = {
-	menu_open = false, confirm_open = false, lang_open = false, xh_picker_open = false,
-	cfg_dd_open = false, auto_dd_open = false,
-	active_tab_idx = 1, tab_anim_token = 0,
-	active_cfg = "Default", selected_cfg = "Default",
-	armed_at = nil, last_shot = 0, picking_tap = false,
-	touch_id_counter = 9000, active_touch_id = nil,
-	holding_touch = false, holding_mouse = false, hold_x = nil, hold_y = nil,
-	last_input_mode = "Auto", avatars = {}, my_avatar = "",
-	sync_callbacks = {}, theme_callbacks = {}, lang_callbacks = {},
-	xh_angle = 0, last_scrub_ms = 0, orig_lighting = nil, sky_cc = nil,
-	close_anim_token = 0, unloaded = false, queued_teleport = false,
-	refresh_cfg_dd = nil,
-	listening_key = nil,
-	kb_hud_collapsed = false,
-	kb_hud_pos = nil,
-	kb_hud_size = UDim2.fromOffset(216, 178),
-	menu_custom_size = nil,
-	menu_custom_offset = nil,
-	refresh_keybinds_ui = nil,
-	sync_layout_modes = nil,
-}
-
 local function format_keycode_short(kc_name)
 	if not kc_name or kc_name == "" then return L("kb_none") end
 	local s = tostring(kc_name)
@@ -514,14 +533,6 @@ local function queue_script_autoload()
 		end
 	]]
 	if pcall(q, src) then STATE.queued_teleport = true end
-end
-
-local function is_pc_control_mode()
-	if UserInputService.TouchEnabled and not UserInputService.MouseEnabled then return false end
-	if UserInputService.MouseEnabled and not UserInputService.TouchEnabled then return true end
-	if STATE.last_input_mode == "Mouse" or STATE.last_input_mode == "Keyboard" then return true end
-	if STATE.last_input_mode == "Touch" then return false end
-	return UserInputService.MouseEnabled == true
 end
 
 UserInputService.LastInputTypeChanged:Connect(function(last_type)
@@ -881,7 +892,7 @@ local fov_stroke = Instance.new("UIStroke"); fov_stroke.Thickness = 2; fov_strok
 
 local marker = Instance.new("Frame"); marker.Size = UDim2.fromOffset(34, 34); marker.AnchorPoint = Vector2.new(0.5, 0.5); marker.Position = UDim2.fromOffset(CFG.tb_fire_x, CFG.tb_fire_y); marker.BackgroundColor3 = Color3.fromRGB(255, 208, 96); marker.BackgroundTransparency = 0.45; marker.BorderSizePixel = 0; marker.ZIndex = 10; marker.Parent = gui; Instance.new("UICorner", marker).CornerRadius = UDim.new(1, 0)
 local marker_stroke = Instance.new("UIStroke"); marker_stroke.Thickness = 2; marker_stroke.Color = Color3.fromRGB(218, 168, 62); marker_stroke.Parent = marker
-local marker_txt = Instance.new("TextLabel"); marker_txt.Size = UDim2.fromOffset(110, 18); marker_txt.Position = UDim2.fromOffset(-38, -24); marker_txt.BackgroundTransparency = 1; marker_txt.Text = "FIRE"; marker_txt.TextColor3 = Color3.fromRGB(255, 208, 96); marker_txt.Font = UI_FONT; marker_txt.TextSize = 11; marker_txt.ZIndex = 11; marker_txt.Parent = marker
+marker_txt = Instance.new("TextLabel"); marker_txt.Size = UDim2.fromOffset(110, 18); marker_txt.Position = UDim2.fromOffset(-38, -24); marker_txt.BackgroundTransparency = 1; marker_txt.Text = "FIRE"; marker_txt.TextColor3 = Color3.fromRGB(255, 208, 96); marker_txt.Font = UI_FONT; marker_txt.TextSize = 11; marker_txt.ZIndex = 11; marker_txt.Parent = marker
 
 local neon_bars = {}
 local function attach_side_neon(parent, corner_radius, thickness, zindex)
@@ -903,11 +914,10 @@ end)
 local island_dot = Instance.new("Frame"); island_dot.Size = UDim2.fromOffset(7, 7); island_dot.Position = UDim2.new(0, 39, 0.5, -3.5); island_dot.BackgroundColor3 = Color3.fromRGB(255, 208, 96); island_dot.BorderSizePixel = 0; island_dot.ZIndex = 41; island_dot.Parent = island; Instance.new("UICorner", island_dot).CornerRadius = UDim.new(1, 0)
 local island_lbl = Instance.new("TextLabel"); island_lbl.Size = UDim2.new(1, -54, 1, 0); island_lbl.Position = UDim2.fromOffset(50, 0); island_lbl.BackgroundTransparency = 1; island_lbl.Text = "ZENLE • TB/AB • 0E • 60 FPS"; island_lbl.TextColor3 = Color3.fromRGB(250, 247, 240); island_lbl.TextXAlignment = Enum.TextXAlignment.Left; island_lbl.TextTruncate = Enum.TextTruncate.AtEnd; island_lbl.Font = UI_FONT; island_lbl.TextSize = 10; island_lbl.ZIndex = 41; island_lbl.Parent = island
 
--- Уменьшенный базовый размер меню под обычный телефон + автоопределение ПК/Мобайл без наложений
 local function compute_menu_layout()
 	local w, h = get_viewport()
 	local pc = is_pc_control_mode()
-	local tab_strip_w = pc and 118 or 44
+	local tab_strip_w = pc and 112 or 36
 	local hud_reserve = pc and 232 or 0
 	local max_w = math.max(240, w - tab_strip_w - hud_reserve - 26)
 	local base_w = pc and 376 or math.min(312, max_w)
@@ -942,9 +952,8 @@ local hdr = Instance.new("Frame"); hdr.Size = UDim2.new(1, -12, 0, 38); hdr.Posi
 local hdr_stroke = Instance.new("UIStroke"); hdr_stroke.Thickness = 1; hdr_stroke.Transparency = 0.55; hdr_stroke.Parent = hdr
 local title = Instance.new("TextLabel"); title.Size = UDim2.new(1, -96, 1, 0); title.Position = UDim2.fromOffset(10, 0); title.BackgroundTransparency = 1; title.Text = L("title"); title.TextColor3 = Color3.fromRGB(250, 247, 240); title.TextXAlignment = Enum.TextXAlignment.Left; title.TextTruncate = Enum.TextTruncate.AtEnd; title.Font = UI_FONT; title.TextSize = 13; title.ZIndex = 32; title.Parent = hdr
 local min_btn = Instance.new("TextButton"); min_btn.Size = UDim2.fromOffset(28, 24); min_btn.Position = UDim2.new(1, -66, 0.5, -12); min_btn.BackgroundColor3 = Color3.fromRGB(18, 18, 22); min_btn.Text = "-"; min_btn.TextColor3 = Color3.fromRGB(250, 247, 240); min_btn.Font = UI_FONT; min_btn.TextSize = 15; min_btn.ZIndex = 32; min_btn.Parent = hdr; Instance.new("UICorner", min_btn).CornerRadius = UDim.new(0, 6)
-local close_x_btn = Instance.new("TextButton"); close_x_btn.Size = UDim2.fromOffset(28, 24); close_x_btn.Position = UDim2.new(1, -34, 0.5, -12); close_x_btn.BackgroundColor3 = Color3.fromRGB(142, 34, 48); close_x_btn.Text = "×"; close_x_btn.TextColor3 = Color3.fromRGB(255, 255, 255); close_x_btn.Font = UI_FONT; close_x_btn.TextSize = 14; close_x_btn.ZIndex = 32; close_x_btn.Parent = hdr; Instance.new("UICorner", close_x_btn).CornerRadius = UDim.new(0, 6)
+local close_x_btn = Instance.new("TextButton"); close_x_btn.Size = UDim2.fromOffset(28, 24); close_x_btn.Position = UDim2.new(1, -34, 0.5, -12); close_x_btn.BackgroundColor3 = Color3.fromRGB(142, 34, 48); close_x_btn.Text = "x"; close_x_btn.TextColor3 = Color3.fromRGB(255, 255, 255); close_x_btn.Font = UI_FONT; close_x_btn.TextSize = 14; close_x_btn.ZIndex = 32; close_x_btn.Parent = hdr; Instance.new("UICorner", close_x_btn).CornerRadius = UDim.new(0, 6)
 
--- Треугольник ресайза снизу справа у главного меню
 local win_resize = Instance.new("TextButton")
 win_resize.Name = "MenuResizeTriangle"
 win_resize.AnchorPoint = Vector2.new(1, 1)
@@ -1003,20 +1012,19 @@ local function set_confirm_open(open, mode)
 	end
 end
 
--- Боковые вкладки с символами (не смайлами) и позиционированием строго слева от середины меню по высоте
 local TAB_GAP = 10
 local TAB_ORB_SIZE = 32
-local TAB_EXPANDED_W = 112
+local TAB_EXPANDED_W = 106
 local TAB_STEP_Y = 39
 local TAB_BG_COLOR = Color3.fromRGB(16, 13, 23)
 local TAB_PILL_COLOR = Color3.fromRGB(94, 44, 165)
 local TAB_DOT_COLOR = Color3.fromRGB(42, 17, 75)
 local TAB_DEFS = {
-	{ id = "Combat", key = "tab_combat", sym = "⚔" },
-	{ id = "Aimbot", key = "tab_aim", sym = "⌖" },
-	{ id = "Visuals", key = "tab_vis", sym = "◎" },
-	{ id = "Keybinds", key = "tab_binds", sym = "⌨" },
-	{ id = "Configs", key = "tab_cfg", sym = "▤" },
+	{ id = "Combat", key = "tab_combat" },
+	{ id = "Aimbot", key = "tab_aim" },
+	{ id = "Visuals", key = "tab_vis" },
+	{ id = "Keybinds", key = "tab_binds" },
+	{ id = "Configs", key = "tab_cfg" },
 }
 
 local tab_bar = Instance.new("Frame")
@@ -1044,7 +1052,7 @@ tab_morph_dot.BackgroundColor3 = TAB_DOT_COLOR
 tab_morph_dot.BorderSizePixel = 0; tab_morph_dot.ZIndex = 34; tab_morph_dot.Parent = tab_morph_pill
 local tab_morph_dot_corner = Instance.new("UICorner"); tab_morph_dot_corner.CornerRadius = UDim.new(0, 14); tab_morph_dot_corner.Parent = tab_morph_dot
 
-local pages, tab_btns, tab_order, tab_labels, tab_syms = {}, {}, {}, {}, {}
+local pages, tab_btns, tab_order, tab_labels = {}, {}, {}, {}
 local page_panels, row_frames, alt_panels, dim_labels, all_text_labels, section_headers = {}, {}, {}, {}, {}, {}
 
 local function get_tab_bar_width()
@@ -1074,9 +1082,8 @@ local function apply_tab_pill_state(idx, instant)
 		local id = def.id
 		local btn = tab_btns[id]
 		local lbl = tab_labels[id]
-		local sym = tab_syms[id]
 		local active = (i == idx)
-		if btn and lbl and sym then
+		if btn and lbl then
 			local btn_size = active and UDim2.fromOffset(exp_w, TAB_ORB_SIZE) or UDim2.fromOffset(TAB_ORB_SIZE, TAB_ORB_SIZE)
 			local btn_pos = UDim2.new(1, 0, 0, (i - 1) * TAB_STEP_Y + TAB_ORB_SIZE * 0.5)
 			local btn_col = active and TAB_DOT_COLOR or TAB_BG_COLOR
@@ -1088,7 +1095,6 @@ local function apply_tab_pill_state(idx, instant)
 				TweenService:Create(lbl, TweenInfo.new((active and pc) and 0.22 or 0.10, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { TextTransparency = (active and pc) and 0 or 1 }):Play()
 			end
 			lbl.TextColor3 = active and Color3.fromRGB(255, 255, 255) or t.text
-			sym.TextColor3 = active and t.neon or t.text
 		end
 	end
 	if instant then
@@ -1154,17 +1160,9 @@ local function make_page(def, idx)
 	btn.BackgroundTransparency = 0.05; btn.BorderSizePixel = 0; btn.Text = ""; btn.AutoButtonColor = false; btn.ClipsDescendants = true; btn.ZIndex = 35; btn.Parent = tab_bar
 	Instance.new("UICorner", btn).CornerRadius = UDim.new(1, 0)
 
-	local sym = Instance.new("TextLabel")
-	sym.Size = UDim2.fromOffset(24, TAB_ORB_SIZE)
-	sym.Position = UDim2.new(0, 4, 0, 0)
-	sym.BackgroundTransparency = 1
-	sym.Text = def.sym
-	sym.TextColor3 = Color3.fromRGB(255, 255, 255)
-	sym.Font = UI_FONT; sym.TextSize = 13; sym.ZIndex = 36; sym.Parent = btn
-
 	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.new(1, -34, 1, 0)
-	lbl.Position = UDim2.fromOffset(28, 0)
+	lbl.Size = UDim2.new(1, -12, 1, 0)
+	lbl.Position = UDim2.fromOffset(6, 0)
 	lbl.BackgroundTransparency = 1
 	lbl.Text = L(def.key)
 	lbl.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -1180,7 +1178,7 @@ local function make_page(def, idx)
 	local pad = Instance.new("UIPadding"); pad.PaddingTop = UDim.new(0, 5); pad.PaddingBottom = UDim.new(0, 10); pad.PaddingLeft = UDim.new(0, 5); pad.PaddingRight = UDim.new(0, 5); pad.Parent = page
 	local layout = Instance.new("UIListLayout"); layout.SortOrder = Enum.SortOrder.LayoutOrder; layout.Padding = UDim.new(0, 5); layout.Parent = page
 	layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function() page.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 20) end)
-	pages[name], tab_btns[name], tab_order[idx], tab_labels[name], tab_syms[name] = page, btn, name, lbl, sym
+	pages[name], tab_btns[name], tab_order[idx], tab_labels[name] = page, btn, name, lbl
 	btn.MouseButton1Click:Connect(function()
 		morph_and_roll_tab(idx, false)
 		for k, p in pairs(pages) do p.Visible = (k == name) end
@@ -1202,7 +1200,6 @@ local function add_section(parent, key)
 	table.insert(STATE.lang_callbacks, function() hdr_lbl.Text = string.upper(L(key)) end)
 end
 
--- Второстепенное окно кейбиндов (в мобайл-режиме скрыто по умолчанию, чтобы не залезать на меню; на ПК — сбоку справа)
 local kb_hud = Instance.new("Frame")
 kb_hud.Name = "ZenleKeybindsHud"
 kb_hud.Size = STATE.kb_hud_size
@@ -1466,7 +1463,7 @@ local function add_slider(parent, label_key, key, step, min_v, max_v, on_change)
 		if changed then play_slider_scrub(ratio) end
 	end
 	track.InputBegan:Connect(function(input) if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then dragging = true; set_from_x(input.Position.X) end end)
-	UserInputService.InputChanged:Connect(function(input) if dragging and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType.MouseMovement) then set_from_x(input.Position.X) end end)
+	UserInputService.InputChanged:Connect(function(input) if dragging and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then set_from_x(input.Position.X) end end)
 	UserInputService.InputEnded:Connect(function(input) if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end end)
 	return sync, function(new_max) dyn_max = math.max(min_v + 1, new_max); sync() end
 end
@@ -1485,16 +1482,6 @@ local function add_hitbox_selector(parent, label_key, key)
 	end
 	table.insert(STATE.sync_callbacks, sync); sync()
 	for i, b in ipairs(btns) do b.MouseButton1Click:Connect(function() CFG[key] = i; STATE.active_cfg = "Custom"; sync() end) end
-end
-
-local function release_fire()
-	if STATE.holding_mouse then
-		if typeof(mouse1release) == "function" then pcall(mouse1release)
-		elseif VIM then pcall(function() VIM:SendMouseButtonEvent(STATE.hold_x or 0, STATE.hold_y or 0, 0, false, game, 1) end) end
-	end
-	if VIM and STATE.holding_touch and STATE.active_touch_id then pcall(function() VIM:SendTouchEvent(STATE.active_touch_id, Enum.UserInputState.End.Value, STATE.hold_x or CFG.tb_fire_x, STATE.hold_y or CFG.tb_fire_y) end) end
-	STATE.holding_touch, STATE.holding_mouse, STATE.active_touch_id, STATE.hold_x, STATE.hold_y = false, false, nil, nil, nil
-	marker_txt.Text = is_pc_control_mode() and "LMB" or "FIRE"
 end
 
 local function begin_fire(x, y)
@@ -1583,11 +1570,11 @@ add_toggle(visuals_page, "wh_tracers", "wh_tracers"); add_toggle(visuals_page, "
 add_section(visuals_page, "sec_wh_xh")
 local xh_row = Instance.new("Frame"); xh_row.LayoutOrder = next_order(); xh_row.Size = UDim2.new(1, 0, 0, 36); xh_row.BackgroundColor3 = Color3.fromRGB(15, 15, 19); xh_row.ZIndex = 33; xh_row.Parent = visuals_page; Instance.new("UICorner", xh_row).CornerRadius = UDim.new(0, 7); table.insert(row_frames, xh_row)
 local xh_lbl = Instance.new("TextLabel"); xh_lbl.Size = UDim2.new(0.45, -8, 1, 0); xh_lbl.Position = UDim2.fromOffset(9, 0); xh_lbl.BackgroundTransparency = 1; xh_lbl.Text = L("xh_label"); xh_lbl.TextColor3 = Color3.fromRGB(250, 247, 240); xh_lbl.TextXAlignment = Enum.TextXAlignment.Left; xh_lbl.Font = UI_FONT; xh_lbl.TextSize = 11; xh_lbl.ZIndex = 34; xh_lbl.Parent = xh_row; table.insert(all_text_labels, xh_lbl)
-local xh_open_btn = Instance.new("TextButton"); xh_open_btn.Size = UDim2.new(0.5, -6, 0, 25); xh_open_btn.Position = UDim2.new(0.48, 0, 0.5, -12.5); xh_open_btn.Text = "Off ▾"; xh_open_btn.TextColor3 = Color3.fromRGB(255, 255, 255); xh_open_btn.Font = UI_FONT; xh_open_btn.TextSize = 11; xh_open_btn.ZIndex = 34; xh_open_btn.Parent = xh_row; Instance.new("UICorner", xh_open_btn).CornerRadius = UDim.new(0, 6); table.insert(accent_btns, xh_open_btn)
+local xh_open_btn = Instance.new("TextButton"); xh_open_btn.Size = UDim2.new(0.5, -6, 0, 25); xh_open_btn.Position = UDim2.new(0.48, 0, 0.5, -12.5); xh_open_btn.Text = "Off"; xh_open_btn.TextColor3 = Color3.fromRGB(255, 255, 255); xh_open_btn.Font = UI_FONT; xh_open_btn.TextSize = 11; xh_open_btn.ZIndex = 34; xh_open_btn.Parent = xh_row; Instance.new("UICorner", xh_open_btn).CornerRadius = UDim.new(0, 6); table.insert(accent_btns, xh_open_btn)
 
 local function sync_crosshair_ui()
 	local style_name = CROSSHAIR_STYLES[CFG.xh_style_idx] or "Off"
-	xh_open_btn.Text = style_name .. " ▾"
+	xh_open_btn.Text = style_name
 	crosshair_root.Size = UDim2.fromOffset(CFG.xh_size, CFG.xh_size)
 	local t = THEMES[CFG.theme] or THEMES.Obsidian
 	local col = CFG.xh_use_theme and t.neon or Color3.fromRGB(255, 255, 255)
@@ -1756,12 +1743,12 @@ local function rebuild_cfg_dropdowns()
 	for _, ch in ipairs(auto_dd_list:GetChildren()) do if ch:IsA("TextButton") then ch:Destroy() end end
 	local items = list_configs(); local t = THEMES[CFG.theme] or THEMES.Obsidian
 	if #items == 0 then
-		STATE.selected_cfg = ""; cfg_dd_btn.Text = L("cfg_select_empty") .. " ▾"; auto_dd_btn.Text = L("cfg_select_empty") .. " ▾"
+		STATE.selected_cfg = ""; cfg_dd_btn.Text = L("cfg_select_empty"); auto_dd_btn.Text = L("cfg_select_empty")
 		cfg_dd_list.CanvasSize = UDim2.fromOffset(0, 0); auto_dd_list.CanvasSize = UDim2.fromOffset(0, 0); return
 	end
 	if not table.find(items, STATE.selected_cfg) then STATE.selected_cfg = items[1] end
 	if not table.find(items, CFG.cfg_autoload_name) then CFG.cfg_autoload_name = items[1] end
-	cfg_dd_btn.Text = STATE.selected_cfg .. " ▾"; auto_dd_btn.Text = CFG.cfg_autoload_name .. " ▾"
+	cfg_dd_btn.Text = STATE.selected_cfg; auto_dd_btn.Text = CFG.cfg_autoload_name
 	for _, name in ipairs(items) do
 		local b1 = Instance.new("TextButton"); b1.Size = UDim2.new(1, -6, 0, 25); b1.BackgroundColor3 = (name == STATE.selected_cfg) and t.accent or Color3.fromRGB(20, 20, 26); b1.Text = name; b1.TextColor3 = Color3.fromRGB(255, 255, 255); b1.Font = UI_FONT; b1.TextSize = 11; b1.ZIndex = 61; b1.Parent = cfg_dd_list; Instance.new("UICorner", b1).CornerRadius = UDim.new(0, 5)
 		b1.MouseButton1Click:Connect(function() STATE.selected_cfg = name; cfg_input.Text = name; STATE.cfg_dd_open = false; cfg_dd_list.Visible = false; rebuild_cfg_dropdowns() end)
@@ -1808,10 +1795,9 @@ table.insert(STATE.theme_callbacks, function(t)
 	island.BackgroundColor3 = t.bg_deep; island_lbl.TextColor3 = t.text; island_stroke.Color = t.accent
 	tab_morph_pill.BackgroundColor3 = TAB_PILL_COLOR; tab_morph_dot.BackgroundColor3 = TAB_DOT_COLOR
 	for i, def in ipairs(TAB_DEFS) do
-		local id = def.id; local active = (i == STATE.active_tab_idx); local btn = tab_btns[id]; local lbl = tab_labels[id]; local sym = tab_syms[id]
+		local id = def.id; local active = (i == STATE.active_tab_idx); local btn = tab_btns[id]; local lbl = tab_labels[id]
 		if btn then btn.BackgroundColor3 = active and TAB_DOT_COLOR or TAB_BG_COLOR end
 		if lbl then lbl.TextColor3 = active and Color3.fromRGB(255, 255, 255) or t.text end
-		if sym then sym.TextColor3 = active and t.neon or t.text end
 	end
 	fov_stroke.Color = t.fov; marker.BackgroundColor3 = t.neon; marker_stroke.Color = t.accent; marker_txt.TextColor3 = t.neon
 	for _, bar in ipairs(neon_bars) do bar.BackgroundColor3 = t.neon end
